@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import * as M from './map.js';
 import { MAPS } from './maps.js';
 import { Sim, GUNS, MODES, STYLES, TWISTS, LADDER, eyeHeight, blankInput } from './sim.js';
-import { buildTown, surfacesReady } from './town.js';
+import { buildTown, surfacesReady, held } from './town.js';
 import { makeGun, makeLoot, makeNade, makeBomb } from './guns.js';
 import { loadSoldier, Soldier, ViewModel } from './soldier.js';
 import { Props } from './physics.js';
@@ -17,8 +17,13 @@ for (const [k, list, d] of [['mode', MODES, 'bomb'], ['style', STYLES, 'tactical
 const rules = () => ({ mode: opt.mode, level: opt.level, style: opt.style, map: opt.map, size: opt.size, twist: opt.twist });
 const save = () => { try { localStorage.setItem('dustline', JSON.stringify(opt)); } catch {} };
 
+// Develop the picture the way a camera does: bright light rolls off softly to white, darks stay deep, and strong colours
+// calm down as they get bright. A trace of noise hides banding in the sky.
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `vec3 film(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+vec3 CustomToneMapping(vec3 c){c=max(c,0.)*toneMappingExposure;float l=dot(c,vec3(.2126,.7152,.0722));vec3 a=film(c),b=c*(film(vec3(l)).r/max(l,1e-4));b=mix(b,vec3(1.),smoothstep(.75,1.6,max(b.r,max(b.g,b.b)))*.6);
+c=clamp(mix(a,b,.4),0.,1.);c=mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,.9);return c+(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5)*.004*(.2+c);}`);
 const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' });
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .62; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.autoClear = false;
+renderer.toneMapping = THREE.CustomToneMapping; renderer.toneMappingExposure = .56; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.autoClear = false;
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(74, 1, .06, 1200), gunCam = new THREE.PerspectiveCamera(56, 1, .01, 10);
 let mode = opt.mode, style = opt.style, town, fx, sim = null, me = null, arms = null, bodies = [], blobs = [], lootView = new Map(), nadeView = new Map(), bomb, state = 'loading', input = blankInput(), yaw = 0, pitch = 0, third = false, fov = 74, shake = 0, room = null, watch = null, clock = performance.now(), menuT = 0, look = [0, 0], thick = 0, pings = [], lastPing = 0;
 
@@ -347,7 +352,7 @@ function camera(dt) {
 }
 function setFov(f) { if (Math.abs(cam.fov - f) > .01) { cam.fov = f; cam.updateProjectionMatrix(); } }
 
-let frame = 0, baked = false;
+let frame = 0, baked = false, sunny = 1, bask = 1;
 function tick(dt) {
   if (sim && (state === 'play' || (room && state === 'pause'))) { if (state === 'play') readInput(dt); for (let left = dt; left > 1e-5; left -= 1 / 40) sim.step(Math.min(left, 1 / 40)); room?.sync(sim, dt); handle(); }
   const run = state === 'play' || state === 'over' || room ? dt : 0, inside = camera(state === 'pause' && !room ? 0 : dt); frame++;
@@ -355,10 +360,13 @@ function tick(dt) {
     weather(run); arms.s.wear(skin(me)); const ahead = V(0, 0, -1).applyEuler(cam.rotation);
     sim.ents.forEach((e, i) => { const s = bodies[i], show = !(e === me && inside) && (e.alive || s.dead); s.root.visible = show; if (!e.alive && !s.dead && e.deaths === 0) { s.root.visible = false; return; } if (e.alive && s.dead) s.revive(); if (e.alive) { const w = e.guns[e.slot]; if (w) s.hold(w.id, w.gold); s.wear(skin(e), e.heavy ? 1.15 : 1); } const ex = e.x - cam.position.x, ez = e.z - cam.position.z, d = Math.hypot(ex, ez); if (!opt.sharp && e.alive && d > 5 && ex * ahead.x + ez * ahead.z < d * .1 && e !== me) { s.root.visible = false; if (blobs[i]) blobs[i].visible = false; return; } if (e === me && inside && !opt.sharp) return; if (opt.sharp || d < 28 || (frame + i) % 2 === 0) s.update(e, opt.sharp || d < 28 ? run : run * 2, true); else if (e.alive) s.root.position.set(e.x, s.high ?? e.y, e.z); s.root.visible = show || (e === me && e.alive && opt.sharp && !inside); if (blobs[i]) { blobs[i].visible = e.alive && show; blobs[i].position.set(e.x, M.heightAt(e.x, e.z) + .02, e.z); } });
     Sound.ear = { x: cam.position.x, z: cam.position.z, yaw: cam.rotation.y }; things(sim.time); if (state === 'play') { hud(); if (frame % 3 === 0) radar(); }
-    arms.update(me, run, look, input.ads); look[0] = look[1] = 0; arms.light.position.set(2, 3, 1).applyEuler(new THREE.Euler(0, -yaw + .7, 0));
+    arms.update(me, run, look, input.ads); look[0] = look[1] = 0;
+    // The gun in your hands stands in the same sun and shade as you do
+    const sun = town.sun, to = V().subVectors(sun.position, sun.target.position).normalize(); if (frame % 4 === 0) sunny = M.trace(cam.position.x, cam.position.y - .1, cam.position.z, to.x, to.y, to.z, 40) ? 0 : 1; bask += (sunny - bask) * Math.min(1, dt * 7);
+    arms.light.color.copy(sun.color); arms.light.intensity = sun.intensity * bask; arms.light.position.copy(to.applyQuaternion(cam.quaternion.clone().invert())).multiplyScalar(4); held.hAt.value.copy(cam.position).addScaledVector(ahead, .3); held.hTurn.value.setFromMatrix4(cam.matrixWorld);
   }
   props?.update(sim ? run : 0, clatter); fx.update(run || (sim ? 0 : dt)); town.sun.castShadow = true; renderer.shadowMap.autoUpdate = opt.sharp; if (!opt.sharp && !baked) { for (const s of bodies) s.root.visible = false; renderer.shadowMap.needsUpdate = true; baked = true; } if (opt.sharp) baked = false;
-  renderer.clear(); renderer.render(scene, cam); if (sim && inside && !(GUNS[me.guns[me.slot].id].scope && input.ads)) { renderer.clearDepth(); const sh = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false; renderer.render(arms.scene, gunCam); renderer.shadowMap.autoUpdate = sh; }
+  renderer.clear(); renderer.render(scene, cam); if (sim && inside && !(GUNS[me.guns[me.slot].id].scope && input.ads)) { renderer.clearDepth(); const sh = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false; held.hOn.value = 1; renderer.render(arms.scene, gunCam); held.hOn.value = 0; renderer.shadowMap.autoUpdate = sh; }
 }
 setInterval(() => { if (document.hidden && room?.hosting && sim && !window.dustline.hold) { const now = performance.now(), dt = Math.min(1.2, (now - clock) / 1000); clock = now; for (let l = dt; l > 1e-4; l -= 1 / 30) sim.step(Math.min(l, 1 / 30)); room.sync(sim, dt); sim.events.length = 0; } }, 50);
 // Screens refresh evenly, but the browser's clock wobbles. Even steps, with the difference paid back slowly, keep motion from shivering

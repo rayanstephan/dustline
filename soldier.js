@@ -5,6 +5,8 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { makeGun, loadGuns } from './guns.js';
 import { eyeHeight } from './sim.js';
 import { Ragdoll } from './physics.js';
+import { GRIPS } from './grips.js';
+import { lit } from './town.js';
 
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
 const v1 = V(), v2 = V(), v3 = V(), v4 = V(), v5 = V(), q1 = Q(), q2 = Q(), q3 = Q();
@@ -15,10 +17,10 @@ export async function loadSoldier(sharp = false) {
   const [buf, normalMap, worn, ...looks] = await Promise.all([fetch('operator.glb').then(r => { if (!r.ok) throw new Error('soldier ' + r.status); return r.arrayBuffer(); }), pic(`soldier-n-${px}`), pic('soldier-r'), ...[0, 1, 2].map(k => pic(`soldier-${k}-${px}`, true)), loadGuns(sharp)]);
   const gltf = await new GLTFLoader().parseAsync(buf, ''); base = gltf.scene; for (const a of gltf.animations) clips[a.name] = a;
   // One set of camouflage gear per side: desert, urban blue and the red of the hunters
-  skins = looks.slice(0, 3).map(map => new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: worn, roughness: 1, metalness: 0 }));
+  skins = looks.slice(0, 3).map(map => lit(new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: worn, roughness: 1, metalness: 0 }), 1.5));
   // Your own hands fill the screen, so they get a sharper sheet of their own (second set of texture coordinates)
   const [feel, ...sleeves] = await Promise.all([pic('arms-n', false, 1), ...[0, 1, 2].map(k => pic(`arms-${k}`, true, 1))]);
-  armSkins = sleeves.map(map => new THREE.MeshStandardMaterial({ map, normalMap: feel, roughness: .82, metalness: 0 }));
+  armSkins = sleeves.map(map => lit(new THREE.MeshStandardMaterial({ map, normalMap: feel, roughness: .82, metalness: 0 })));
   base.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = o.receiveShadow = true; } });
   // Arms only, for the first person view
   base.traverse(o => { if (!o.isSkinnedMesh) return; const g = o.geometry, idx = g.index.array, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, keep = o.skeleton.bones.map(b => /(ForeArm|Hand)/.test(b.name) || /(Left|Right)Arm$/.test(b.name)), out = [];
@@ -39,7 +41,6 @@ function reach(a, b, c, target, pole) {                    // two-bone limb: sho
   v3.copy(pa).addScaledVector(dir, d); aimBone(b, v1.subVectors(pc, pb), v2.subVectors(v3, pb));
 }
 
-const FIST = [1.05, 1.25, .7], TRIGGER = [.45, .75, .4], CRADLE = [.6, .8, .5], WRAP = [.85, 1, .6], THUMB_R = [.1, .3, .4], THUMB_L = [0, .1, .1];   // how far the three joints of a finger bend
 // Moves o[k] towards a value with no sudden start or stop, at the same pace whatever the frame rate
 const glide = (o, k, to, w, dt) => { const x = (o[k] ||= 0) - to, v = o[k + '_'] || 0, q = (v + w * x) * dt, f = Math.exp(-w * dt); o[k + '_'] = (v - w * q) * f; return o[k] = to + (x + q) * f; };
 export class Soldier {
@@ -47,30 +48,33 @@ export class Soldier {
     this.root = new THREE.Group(); this.fig = clone(base); this.root.add(this.fig); this.b = {}; this.guns = {}; this.gun = null; this.arms = armsOnly;
     this.fig.traverse(o => { if (o.isBone || /HeadTop/.test(o.name)) this.b[o.name.replace(/^mixamorig:?/, '')] = o; if (o.isSkinnedMesh) { o.material = (armsOnly ? armSkins : skins)[skin]; if (armsOnly) { o.geometry = armGeo; o.castShadow = false; } } });
     this.mixer = new THREE.AnimationMixer(this.fig); this.act = {}; for (const n of ['Idle', 'Walk', 'Run']) { const a = this.mixer.clipAction(clips[n]); a.play(); a.weight = n === 'Idle' ? 1 : 0; this.act[n] = a; }
-    this.hips = 0; this.w = [1, 0, 0]; this.dead = 0; this.kick = 0; this.fall = 0; this.fingers = [];
+    this.hips = 0; this.w = [1, 0, 0]; this.dead = 0; this.kick = 0; this.fall = 0;
     this.mixer.update(0); this.trunk = ['Spine', 'Spine1', 'Spine2'].map(n => [this.b[n], this.b[n].quaternion.clone()]);
-    // Which way each finger bends: towards the palm, whatever way its bone happens to be built
-    this.root.updateMatrixWorld(true); const at = n => V().setFromMatrixPosition(this.b[n].matrixWorld);
-    for (const s of ['Left', 'Right']) { const o = at(s + 'Hand'), d = at(s + 'HandMiddle1').sub(o).normalize(), across = at(s + 'HandIndex1').sub(at(s + 'HandPinky1')), axis = across.addScaledVector(d, -across.dot(d)).normalize().multiplyScalar(s === 'Left' ? 1 : -1).negate();
-      for (const f of ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb']) for (const k of [1, 2, 3]) { const b = this.b[`${s}Hand${f}${k}`]; if (b) this.fingers.push([b, b.quaternion.clone(), axis.clone().applyQuaternion(b.getWorldQuaternion(Q()).invert()).normalize(), s, f, k]); } }
+    // Fingers are posed in terms of the hand: along the knuckles, into the palm and up towards the first finger
+    this.hand = {}; for (const s of ['Left', 'Right']) {
+      const at = n => this.b[s + 'Hand' + n].position, d = at('Middle1').clone().normalize(), up = at('Index1').clone().sub(at('Pinky1')); up.addScaledVector(d, -up.dot(d)).normalize();
+      this.hand[s] = { d, up, n: s === 'Right' ? V().crossVectors(up, d) : V().crossVectors(d, up), len: at('Middle1').length(), fingers: ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb'].map(f => [1, 2, 3].map(k => this.b[`${s}Hand${f}${k}`]).filter(Boolean).map(b => ({ b, rest: b.quaternion.clone(), tip: (b.children[0]?.position || v1.set(0, 1, 0)).clone().normalize() }))) };
+    }
     if (armsOnly) { this.mixer.update(0); } this.root.traverse(o => { o.userData.soldier = this; });
   }
   wear(k, size = 1) { if (this.skin !== k) { this.skin = k; this.fig.traverse(o => { if (o.isSkinnedMesh) o.material = (this.arms ? armSkins : skins)[k]; }); } if (this.root.scale.x !== size) this.root.scale.setScalar(size); }
   // A new gun comes up from below: the old one is lowered first, so nothing changes in plain sight
   hold(id, gold) { const key = id + (gold ? '*' : ''); if (this.gunId === key) this.next = null; else if (!this.gun || this.dead) this.take(id, gold, key); else this.next = [id, gold, key]; }
   swap(dt) { if (this.next) { this.draw = Math.min(1, (this.draw || 0) + dt * 8); if (this.draw === 1) { this.take(...this.next); this.next = null; } } else this.draw = Math.max(0, (this.draw || 0) - dt * 4.2); const d = this.draw; return d * d * (3 - 2 * d); }
-  take(id, gold, key) { if (this.gun) this.gun.visible = false; this.gunId = key; const g = this.guns[key] ||= makeGun(id, gold); if (!g.parent) this.root.add(g); g.visible = true; this.gun = g; this.draw = 1; this.curl(g.userData); }
-  curl(info) {                                           // close the fingers round what they hold, with the first finger on the trigger
-    for (const [b, q, axis, s, f, k] of this.fingers) { const bend = f === 'Thumb' ? (s === 'Left' ? THUMB_L : THUMB_R) : s === 'Left' ? (info.small ? WRAP : CRADLE) : f === 'Index' && info.fore ? TRIGGER : FIST; b.quaternion.copy(q).multiply(q1.setFromAxisAngle(axis, bend[k - 1])); }
+  take(id, gold, key) { if (this.gun) this.gun.visible = false; this.gunId = key; const g = this.guns[key] ||= makeGun(id, gold); if (!g.parent) this.root.add(g); g.visible = true; this.gun = g; this.draw = 1; this.grip = GRIPS[id]; this.curl(); }
+  point(s, finger, ways) {                               // turn each part of a finger to its direction (along, into the palm, up)
+    const h = this.hand[s], w = q2.identity(); h.fingers[finger].forEach(({ b, rest, tip }, k) => { const [x, y, z] = ways[Math.min(k, ways.length - 1)], from = q3.copy(w).multiply(rest); v4.copy(h.d).multiplyScalar(x).addScaledVector(h.n, y).addScaledVector(h.up, z).normalize(); q1.setFromUnitVectors(v5.copy(tip).applyQuaternion(from), v4); from.premultiply(q1); b.quaternion.copy(w).invert().multiply(from); w.copy(from); });
   }
+  bend(s, finger, joints) { let a = 0; this.point(s, finger, joints.map(j => (a += j, [Math.cos(a), Math.sin(a), (1.4 - finger) * .025 * Math.cos(a)]))); }
+  curl() { for (const [s, k] of [['Right', 'R'], ['Left', 'L']]) { const h = this.grip[k]; h.bend.forEach((j, f) => this.bend(s, f, j)); this.point(s, 4, h.thumb); } }
   // Put both hands on the gun, whose world transform is already set
   grab(right, fwd, up, support = 1) {
     const b = this.b, info = this.gun.userData, g = this.gun; g.updateMatrixWorld(true);
-    const out = (x, y, z) => V().set(0, 0, 0).addScaledVector(right, x).addScaledVector(up, y).addScaledVector(fwd, z).normalize(), size = this.root.scale.x, L = .092 * size, point = (l, n, d, off, along) => v3.set(...l).applyMatrix4(g.matrixWorld).addScaledVector(n, -off * size).addScaledVector(d, -along * L).clone();
-    { const knife = !info.fore, d = knife ? out(-.75, -.15, .6) : out(-.12, -.12, 1), n = knife ? out(-.2, .98, 0) : out(-1, 0, -.12), h = point(info.grip || [0, -.045, .03], n, d, .033, .95); reach(b.RightArm, b.RightForeArm, b.RightHand, h, v1.copy(up).multiplyScalar(-1).addScaledVector(right, .75).clone()); this.wrist('Right', d, n); }
-    let fore = info.fore, small = info.small ? 1 : 0; { const want = v1.set(...(fore || (this.arms ? [-.3, -.4, .05] : [-.2, -.12, -.02]))), soon = this.soon ?? 1; this.fore ||= want.clone(); this.fore.lerp(want, soon); fore = this.fore.toArray(); small = this.pinch = (this.pinch ?? small) + (small - (this.pinch ?? small)) * soon; support = .3 + support * .7; }   // the left hand glides between grips and never lets go in one frame
-    // Under a long gun the palm faces up and the fingers come round the far side; on a pistol it wraps the other hand
-    if (fore && support > .02) { const m = (x, y) => x + (y - x) * small, d = out(m(.72, .45), m(.22, .1), m(.7, .85)), n = out(m(-.1, 1), m(1, .25), m(-.1, -.4)); n.addScaledVector(d, -n.dot(d)).normalize(); const f = point(fore, n, d, m(.026, .03), m(.72, .85)); if (support < 1) f.addScaledVector(up, -(1 - support) * .3); reach(b.LeftArm, b.LeftForeArm, b.LeftHand, f, v1.copy(up).multiplyScalar(-1).addScaledVector(right, -.55).clone()); this.wrist('Left', d, n); }
+    const size = this.root.scale.x, way = (x, y, z) => V().addScaledVector(right, x).addScaledVector(up, y).addScaledVector(fwd, z).normalize(), put = (s, l, pole, drop) => {
+      const d = way(l[3], l[4], l[5]), n = way(l[6], l[7], l[8]), at = V().set(l[0], l[1], l[2]).applyMatrix4(g.matrixWorld).addScaledVector(d, -this.hand[s].len * .01 * size).addScaledVector(up, -drop); n.addScaledVector(d, -n.dot(d)).normalize(); reach(b[s + 'Arm'], b[s + 'ForeArm'], b[s + 'Hand'], at, pole); this.wrist(s, d, n); };
+    const flat = h => [...h.at, ...h.d, ...h.n], { R, L } = this.grip; put('Right', flat(R), way(.75, -1, 0), 0);
+    // The left hand glides between grips and never lets go in one frame. With a knife it has nothing to hold, so in first person it stays out of sight
+    const want = flat(L), soon = this.soon ?? 1; if (!info.fore && this.arms) { want[0] = -.3; want[1] = -.4; want[2] = .05; } this.fore ||= want.slice(); want.forEach((v, i) => { this.fore[i] += (v - this.fore[i]) * soon; }); put('Left', this.fore, way(-.55, -1, 0), (1 - support) * .21);
   }
   wrist(s, d, n) {                                       // knuckles point along d and the palm faces n
     const h = this.b[s + 'Hand'], pos = k => V().setFromMatrixPosition(this.b[s + 'Hand' + k].matrixWorld); aimBone(h, pos('Middle1').sub(pos('')), d); const across = pos('Index1').sub(pos('Pinky1')), want = s === 'Right' ? V().crossVectors(d, n) : V().crossVectors(n, d);
@@ -117,7 +121,7 @@ export class Soldier {
   place(e, dt) {
     this.kick *= Math.exp(-dt * 14); const g = this.gun; if (!g) return; const kick = glide(this, 'jolt', this.kick, 45, dt), d0 = this.draw || 0, drawn = d0 * d0 * (3 - 2 * d0); const s = Math.sin(this.face), c = Math.cos(this.face), cp = Math.cos(this.nod), sp = Math.sin(this.nod), fwd = V().set(-s * cp, sp, -c * cp), right = V().set(c, 0, -s), up = V().crossVectors(right, fwd), small = g.userData.small, re = e.reload > 0 ? 1 : 0; glide(this, 're', re, 13, dt);
     // The gun is carried by the chest, but the arms soak up most of each stride's bounce
-    const at = v1.setFromMatrixPosition(this.b.Spine2.matrixWorld).clone().sub(this.root.position), calm = this.carry ||= at.clone(); if (dt > 0) calm.lerp(at, Math.min(1, dt * 9)); if (calm.distanceTo(at) > .25) calm.copy(at); at.copy(calm).add(this.root.position); at.y += .2; this.soon = Math.min(1, dt * 11); const ease = (k, v, q) => (this[k] = (this[k] || 0) + (v - (this[k] || 0)) * Math.min(1, dt * q)), carry = ease('low', e.sprint || e.climb ? 1 : 0, 10);  at.addScaledVector(right, .13).addScaledVector(fwd, ease('far', small ? .5 : .36, 9) - kick * .045).addScaledVector(up, .03 - this.re * .1);
+    const at = v1.setFromMatrixPosition(this.b.Spine2.matrixWorld).clone().sub(this.root.position), calm = this.carry ||= at.clone(); if (dt > 0) calm.lerp(at, Math.min(1, dt * 9)); if (calm.distanceTo(at) > .25) calm.copy(at); at.copy(calm).add(this.root.position); at.y += .2; this.soon = Math.min(1, dt * 11); const ease = (k, v, q) => (this[k] = (this[k] || 0) + (v - (this[k] || 0)) * Math.min(1, dt * q)), carry = ease('low', e.sprint || e.climb ? 1 : 0, 10);  const both = small && g.userData.fore ? 1 : 0; at.addScaledVector(right, ease('side', both ? .05 : .13, 9)).addScaledVector(fwd, ease('far', small ? .5 : .36, 9) - kick * .045).addScaledVector(up, ease('tall', both ? .075 : .03, 9) - this.re * .1);   // a pistol is held out in front of the eyes
     if (carry > .01 || drawn > .01) { at.y -= drawn * .2; fwd.addScaledVector(right, -.7 * carry).addScaledVector(UP, -.35 * carry - drawn * .8).normalize(); up.crossVectors(right.crossVectors(fwd, UP).normalize(), fwd); }
     fwd.addScaledVector(up, kick * .05 + this.re * .35).normalize(); up.crossVectors(right, fwd); if (this.stab > 0) { this.stab -= dt; at.addScaledVector(fwd, Math.sin(this.stab / .3 * Math.PI) * .3); }
     const m = new THREE.Matrix4().makeBasis(right, up, v2.copy(fwd).negate()); m.setPosition(at); g.matrixAutoUpdate = true; m.premultiply(new THREE.Matrix4().copy(this.root.matrixWorld).invert()); m.decompose(g.position, g.quaternion, g.scale); this.grab(right, fwd, up, 1 - glide(this, 'work', e.reload > .15 ? .5 + .5 * Math.sin(e.reload * 6) : 0, 16, dt));

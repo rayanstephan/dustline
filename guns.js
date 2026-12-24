@@ -2,11 +2,12 @@
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-const mt = (color, roughness, metalness) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+import { lit } from './town.js';
+const mt = (color, roughness, metalness) => lit(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
 // Gun parts share one photo of worn metal (tinted per material) and one of walnut
 const pic = (name, srgb) => { const t = new THREE.TextureLoader().load(`surfaces/${name}.webp`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
 const WORN = pic('gun', true), ROUGH = pic('gun-r'), GRAIN = pic('gun-wood', true);
-const part = (color, roughness, metalness, map = WORN) => new THREE.MeshStandardMaterial({ color, roughness, metalness, map, roughnessMap: ROUGH, vertexColors: true });
+const part = (color, roughness, metalness, map = WORN) => lit(new THREE.MeshStandardMaterial({ color, roughness, metalness, map, roughnessMap: ROUGH, vertexColors: true }));
 const STEEL = part(0x8b8984, .62, .8), BLACK = part(0x5f5c57, .85, .1), TAN = part(0x7d6a4b, .95, 0, null), WOOD = part(0xffffff, .7, 0, GRAIN), BRIGHT = part(0xe4e8ec, .42, .95), DARK = part(0x1c1b1a, 1, 0), GLASS = mt(0x35203a, .08, .6), RED = new THREE.MeshBasicMaterial({ color: 0xff3020 });
 // Texture coordinates in real size (one photo covers 25 cm) and a colour per corner: bevelled edges are rubbed brighter
 function dress(m, wear) {
@@ -45,7 +46,7 @@ async function loadReal(sharp) {
     const flat = (name, srgb) => new THREE.TextureLoader().loadAsync(`surfaces/${name}.webp`).then(t => { t.flipY = false; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; });
     const ids = Object.keys(REAL), [model, ...pics] = await Promise.all([new GLTFLoader().loadAsync('guns.glb'), ...ids.map(id => Promise.all([flat(`${id}-${sharp ? 2048 : 1024}`, true), flat(id + '-n'), flat(id + '-r')]))]);
     ids.forEach((id, i) => {
-      const [map, normalMap, orm] = pics[i], look = { normalMap, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1 }, mat = new THREE.MeshStandardMaterial({ map, ...look }); mat.userData.gold = new THREE.MeshStandardMaterial({ ...look, metalnessMap: null, color: 0xe8a93a, roughness: .75 });
+      const [map, normalMap, orm] = pics[i], look = { normalMap, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1 }, mat = lit(new THREE.MeshStandardMaterial({ map, ...look })); mat.userData.gold = lit(new THREE.MeshStandardMaterial({ ...look, metalnessMap: null, color: 0xe8a93a, roughness: .75 }));
       real[id] = ['', '-mag'].map(part => { const m = model.scene.getObjectByName(id + part); if (m) m.material = mat; return m; }); delete stock[id + false]; delete stock[id + true];
     });
   } catch (e) { console.warn('Gun models did not load', e); }
@@ -54,7 +55,7 @@ export const loadGuns = sharp => Promise.all([loadPistol(), loadReal(sharp)]);
 async function loadPistol() {
   try {
     const [m, map, normalMap, arm] = await Promise.all([new GLTFLoader().loadAsync('pistol.glb'), ...[['pistol', 1], ['pistol-n'], ['pistol-r']].map(([n, srgb]) => new THREE.TextureLoader().loadAsync(`surfaces/${n}.webp`).then(t => { t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; }))]);
-    const mat = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: arm, metalnessMap: arm, metalness: 1, color: 0xb8b8b8 }); m.scene.traverse(o => { if (o.isMesh) o.material = mat; }); m.scene.rotation.y = Math.PI / 2; m.scene.position.set(0, -.01, .02); m.scene.updateMatrixWorld(true);
+    const mat = lit(new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: arm, metalnessMap: arm, metalness: 1, color: 0xb8b8b8 })); m.scene.traverse(o => { if (o.isMesh) o.material = mat; }); m.scene.rotation.y = Math.PI / 2; m.scene.position.set(0, -.01, .02); m.scene.updateMatrixWorld(true);
     scan = m.scene; delete stock.pistolfalse; delete stock.pistoltrue;
   } catch (e) { console.warn('Pistol scan did not load', e); }
 }
