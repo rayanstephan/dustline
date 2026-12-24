@@ -55,7 +55,7 @@ export class Soldier {
     const b = this.b, info = this.gun.userData, g = this.gun; g.updateMatrixWorld(true);
     const h = v3.set(0, -.045, .03).applyMatrix4(g.matrixWorld).addScaledVector(fwd, -.075).addScaledVector(right, .02).clone();
     reach(b.RightArm, b.RightForeArm, b.RightHand, h, v1.copy(up).multiplyScalar(-1).addScaledVector(right, .75).clone()); this.wrist('Right', fwd, up, right, -1);
-    let fore = info.fore; if (!this.arms) { const want = v1.set(...(fore || [-.2, -.12, -.02])); this.fore ||= want.clone(); this.fore.lerp(want, this.soon ?? 1); fore = this.fore.toArray(); support = .3 + support * .7; }   // the left hand glides between grips and never lets go in one frame
+    let fore = info.fore; { const want = v1.set(...(fore || (this.arms ? [-.3, -.4, .05] : [-.2, -.12, -.02]))); this.fore ||= want.clone(); this.fore.lerp(want, this.soon ?? 1); fore = this.fore.toArray(); support = .3 + support * .7; }   // the left hand glides between grips and never lets go in one frame
     if (fore && support > .02) { const f = v3.set(...fore).applyMatrix4(g.matrixWorld).addScaledVector(fwd, -.075).addScaledVector(up, -.035).addScaledVector(right, -.03); if (support < 1) f.addScaledVector(up, -(1 - support) * .3); reach(b.LeftArm, b.LeftForeArm, b.LeftHand, f.clone(), v1.copy(up).multiplyScalar(-1).addScaledVector(right, -.55).clone()); this.wrist('Left', fwd, up, right, 1); }
   }
   wrist(s, fwd, up, right, sign) {                       // point the hand along the gun, palm turned in
@@ -64,6 +64,12 @@ export class Soldier {
     const f = V().copy(fwd); across.addScaledVector(f, -across.dot(f)).normalize(); want.addScaledVector(f, -want.dot(f)).normalize(); const a = Math.atan2(V().crossVectors(across, want).dot(f), across.dot(want)); spinBone(h, f, a);
   }
 
+  // The mixer only writes a bone when its animated value changes. Bones are steered further after it has run, so each frame
+  // must start again from the animated pose, or a still figure would be twisted a little more every frame.
+  pose(dt) {
+    this.raw ||= ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', ...['Left', 'Right'].flatMap(s => ['Shoulder', 'Arm', 'ForeArm', 'Hand', 'UpLeg', 'Leg', 'Foot'].map(n => s + n))].filter(n => this.b[n]).map(n => [this.b[n], this.b[n].quaternion.clone(), this.b[n].position.clone()]);
+    for (const [b, q, p] of this.raw) { b.quaternion.copy(q); b.position.copy(p); } this.mixer.update(dt); for (const [b, q, p] of this.raw) { q.copy(b.quaternion); p.copy(b.position); }
+  }
   // What the figure shows follows the rules smoothly: it eases into each turn instead of copying every jump
   follow(e, dt) {
     const wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), aim = this.view || e, jump = this.face === undefined || Math.hypot(e.x - this.root.position.x, e.z - this.root.position.z) > 1.5;
@@ -86,7 +92,7 @@ export class Soldier {
     const run = Math.max(0, Math.min(1, (speed - 2) / 2)), move = Math.max(this.pivot ? .55 : 0, Math.min(1, speed / 1.1)), want = [1 - move, move * (1 - run), move * run]; ['Idle', 'Walk', 'Run'].forEach((n, i) => { this.w[i] += (want[i] - this.w[i]) * Math.min(1, dt * 10); this.act[n].setEffectiveWeight(this.w[i]); });
     // Walking and running share one stride, so blending between them never makes the legs stumble. The pace matches the ground covered
     const pace = (speed / 1.92 / 1.03 * (1 - run) + speed / 4.5 / .7 * run), rate = !e.ground ? .15 : Math.max(this.pivot ? .95 : .3, pace) * (back ? -1 : 1); this.stride = (((this.stride || 0) + rate * dt) % 1 + 1) % 1; for (const [n, o] of [['Walk', 0], ['Run', .1]]) { const q = this.act[n]; q.setEffectiveTimeScale(0); q.time = (this.stride + o) % 1 * q.getClip().duration; }
-    this.root.rotation.y = ry; this.mixer.update(dt); for (const [q, still] of this.trunk) q.quaternion.slerp(still, .65);   // someone aiming holds the chest steady while the legs work
+    this.root.rotation.y = ry; this.pose(dt); for (const [q, still] of this.trunk) q.quaternion.slerp(still, .65);   // someone aiming holds the chest steady while the legs work
     this.root.updateMatrixWorld(true); if (!near) { if (this.gun) this.place(e, dt); return; }
     // Crouch and jump: lower the hips and keep the feet planted
     const low = e.duck * .5 + sink; if (low > .01 || !e.ground) { const fl = v1.setFromMatrixPosition(b.LeftFoot.matrixWorld).clone(), fr = v1.setFromMatrixPosition(b.RightFoot.matrixWorld).clone(); this.lower(low); const knee = V().set(-Math.sin(this.root.rotation.y), .1, -Math.cos(this.root.rotation.y)); if (!e.ground) { const up = Math.max(0, Math.min(1, .5 + w0.vy * .12)); fl.y += .12 + up * .2; fr.y += .04 + up * .12; fl.addScaledVector(knee, .1); fr.addScaledVector(knee, -.12 * up); } if (e.slideT > 0) { fl.addScaledVector(knee, .5); fr.addScaledVector(knee, .25); } reach(b.LeftUpLeg, b.LeftLeg, b.LeftFoot, fl, knee); reach(b.RightUpLeg, b.RightLeg, b.RightFoot, fr, knee); }
@@ -119,7 +125,7 @@ export class ViewModel {
   constructor(skin) { this.scene = new THREE.Scene(); this.s = new Soldier(skin, true); this.scene.add(this.s.root); this.s.root.updateMatrixWorld(true); this.t = 0; this.kick = 0; this.sway = [0, 0]; this.turn = [0, 0]; this.stride = 0; this.ads = 0; this.draw = 0; this.re = 0; const l = new THREE.DirectionalLight(0xffe2b4, 2.6); l.position.set(1.5, 3, 1); this.light = l; this.scene.add(l, new THREE.HemisphereLight(0xcfe0f5, 0xa07c50, .7)); this.flash = new THREE.PointLight(0xffb45a, 0, 3); this.scene.add(this.flash); }
   update(e, dt, look, zoomed) {
     const s = this.s, w = e.guns[e.slot], was = s.gunId; s.hold(w.id, w.gold); if (was !== s.gunId) this.draw = 1; const g = s.gun, info = g.userData, speed = e.ground ? Math.hypot(e.vx, e.vz) : 0; this.stride = (this.stride || 0) + (Math.min(1, speed / 5) - (this.stride || 0)) * Math.min(1, dt * 7); this.t += dt * (1.6 + this.stride * 7.6);
-    this.kick *= Math.exp(-dt * 13); this.draw = Math.max(0, this.draw - dt * 3.4); this.ads += ((zoomed ? 1 : 0) - this.ads) * Math.min(1, dt * 13); this.re += ((e.reload > 0 ? 1 : 0) - this.re) * Math.min(1, dt * 9); this.flash.intensity *= Math.exp(-dt * 40); this.sprint = (this.sprint || 0) + ((e.sprint ? 1 : 0) - (this.sprint || 0)) * Math.min(1, dt * 9);
+    s.soon = Math.min(1, dt * 11); this.kick *= Math.exp(-dt * 13); this.draw = Math.max(0, this.draw - dt * 3.4); this.ads += ((zoomed ? 1 : 0) - this.ads) * Math.min(1, dt * 13); this.re += ((e.reload > 0 ? 1 : 0) - this.re) * Math.min(1, dt * 9); this.flash.intensity *= Math.exp(-dt * 40); this.sprint = (this.sprint || 0) + ((e.sprint ? 1 : 0) - (this.sprint || 0)) * Math.min(1, dt * 9);
     // Sway follows how fast the view turns, averaged over time, so uneven frames and swipes do not shake the gun
     for (const i of [0, 1]) { const v = dt > 0 ? look[i] / dt : 0; this.turn[i] += (v - this.turn[i]) * Math.min(1, dt * 10); const want = Math.max(-.022, Math.min(.022, this.turn[i] * .005)); this.sway[i] += (want - this.sway[i]) * Math.min(1, dt * 8); } const amp = this.stride * (1 - this.ads * .85), [hx, hy, hz] = info.hold, a = this.ads, stab = this.stab > 0 ? Math.sin((this.stab -= dt) / .3 * Math.PI) : 0;
     // The gun has weight too: it lags behind starts and stops, tips in a strafe, floats in a fall and dips on landing
@@ -128,7 +134,7 @@ export class ViewModel {
     this.dipT = (this.dipT ?? 9) + dt; const du = this.dipT / .1; this.dip = (this.hard || 0) * du * Math.exp(1 - du);
     g.position.set(hx * (1 - a) + Math.sin(this.t * .5) * .008 * amp - this.sway[0] * .5 - stab * .12, hy * (1 - a) - info.sight * a + Math.sin(this.t) * .005 * amp + this.sway[1] * .4 - this.draw * .28 - this.re * .07 + Math.sin(this.t * .25) * .0015, hz + a * (info.small ? .04 : -.06) + this.kick * .055 - stab * .22); g.position.x += lagX; g.position.z += lagZ; g.position.y += m[3] * loose - this.dip * .5 * loose - this.up * .3;
     g.rotation.set(this.kick * .06 + this.draw * -.7 + this.re * .38 - this.sway[1] * .8, this.sway[0] * 1.2 + this.sprint * .75 + stab * .4, this.re * -.42 + this.sway[0] * -1.5 + this.sprint * .25 - m[2] * .035 * loose, 'YXZ'); g.rotation.x -= this.dip * .8 * loose + this.up * .5; if (info.mag) { const k = e.reload > 0 ? Math.sin(Math.min(1, (this.span - e.reload) / this.span * 1.35) * Math.PI) : 0; info.mag.position.y = -Math.max(0, k) * .3; }
-    s.root.position.set(0, -1.72, .16); s.root.rotation.y = 0; s.mixer.update(0); s.root.updateMatrixWorld(true); for (const n of ['Spine1', 'Spine2']) spinBone(s.b[n], UP, -.18);
+    s.root.position.set(0, -1.66, -.02); s.root.rotation.y = 0; s.pose(0); s.root.updateMatrixWorld(true); for (const n of ['Spine1', 'Spine2']) spinBone(s.b[n], UP, -.18);
     s.root.updateMatrixWorld(true); const q = g.quaternion, f = V().set(0, 0, -1).applyQuaternion(q), u = V().set(0, 1, 0).applyQuaternion(q), r = V().set(1, 0, 0).applyQuaternion(q);
     // the gun lives in camera space here, so undo the root offset
     const gp = g.position.clone(); g.position.sub(s.root.position); s.grab(r, f, u, 1 - this.re * (.5 + .5 * Math.sin(e.reload * 6))); this.muzzle = gp.addScaledVector(f, -info.muzzle).addScaledVector(u, .06);
