@@ -21,9 +21,37 @@ function surface(size, fn, bump) {
 const mix = (a, b, t) => a + (b - a) * t, step = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 function blocks(u, v, cols, rows, gap) { const r = Math.floor(v * rows), uu = u * cols + (r % 2) * .5, c = Math.floor(uu), fx = uu - c, fy = v * rows - r, e = Math.min(fx, 1 - fx) / cols * rows, f = Math.min(fy, 1 - fy); return { edge: step(gap * .4, gap, Math.min(e, f)), tone: lattice[((c % cols) * 71 + r * 193) & 4095] }; }
 
+// ---------- soft shading ----------
+// Corners, the foot of walls and the ground around cover get less sky light. The shade comes from one small
+// top-down picture of the map, so it costs a single texture read and works on phones too. A second picture of
+// slow noise breaks up the repeating textures and puts dust on the lower walls.
+const shade = { near: { value: null }, grain: { value: null }, dirt: { value: new THREE.Color() } }, PX = 4;
+function shadeMap() {
+  const w = M.GW * 2 * PX, h = M.GD * 2 * PX, blur = (src, rad) => { for (let pass = 0; pass < 2; pass++) for (const [n, m, a, b] of [[h, w, w, 1], [w, h, 1, w]]) for (let i = 0; i < n; i++) { const line = new Float32Array(m); let sum = 0; const at = k => src[i * a + Math.max(0, Math.min(m - 1, k)) * b]; for (let k = -rad; k <= rad; k++) sum += at(k); for (let k = 0; k < m; k++) { line[k] = sum / (rad * 2 + 1); sum += at(k + rad + 1) - at(k - rad); } for (let k = 0; k < m; k++) src[i * a + k * b] = line[k]; } return src; };
+  const tall = new Float32Array(w * h), low = new Float32Array(w * h), out = new Uint8Array(w * h * 4); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const y = M.cellHeight(Math.floor(i / PX / 2), Math.floor(j / PX / 2)), k = j * w + i; out[k * 4 + 2] = Math.min(255, y > 2.2 ? 0 : M.isOpen(Math.floor(i / PX / 2), Math.floor(j / PX / 2)) ? y * 64 : 0); tall[k] = y > 2.2 ? 1 : 0; low[k] = y > .5 && y <= 2.2 && !out[k * 4 + 2] ? 1 : 0; }
+  blur(tall, 5); blur(low, 2); for (let k = 0; k < w * h; k++) { out[k * 4] = tall[k] * 255; out[k * 4 + 1] = low[k] * 255; out[k * 4 + 3] = 255; }
+  shade.near.value?.dispose(); const t = shade.near.value = new THREE.DataTexture(out, w, h); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+  if (!shade.grain.value) { const n = 128, d = new Uint8Array(n * n * 4); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = (j * n + i) * 4; d[k] = fbm(i / n, j / n, 4, 5) * 255; d[k + 1] = fbm(i / n + .37, j / n + .61, 9, 4) * 255; d[k + 3] = 255; } const g = shade.grain.value = new THREE.DataTexture(d, n, n); g.wrapS = g.wrapT = THREE.RepeatWrapping; g.magFilter = THREE.LinearFilter; g.minFilter = THREE.LinearMipmapLinearFilter; g.generateMipmaps = true; g.needsUpdate = true; }
+}
+function shaded(m) {
+  m.onBeforeCompile = q => {
+    Object.assign(q.uniforms, { sNear: shade.near, sGrain: shade.grain, sDirt: shade.dirt });
+    q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 sP;varying vec3 sN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nsP=(modelMatrix*vec4(position,1.)).xyz;sN=normal;');
+    q.fragmentShader = q.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 sP;varying vec3 sN;uniform sampler2D sNear,sGrain;uniform vec3 sDirt;float sAo;`).replace('#include <color_fragment>', `#include <color_fragment>
+{ vec3 n=normalize(sN);float wall=1.-abs(n.y);vec2 size=vec2(${M.GW * 2}.,${M.GD * 2}.),at=(sP.xz+n.xz*.55)/size;vec4 q=texture2D(sNear,at);
+  vec2 side=abs(n.x)>abs(n.z)?sP.zy:sP.xy;vec2 g=mix(sP.xz,side,step(.5,wall));float a=texture2D(sGrain,g*.021).r,b=texture2D(sGrain,g*.093).g;
+  float inside=step(0.,at.x)*step(at.x,1.)*step(0.,at.y)*step(at.y,1.),y=max(0.,sP.y-q.b*4.*inside);
+  float tall=smoothstep(.04,.62,q.r)*exp(-y*.22),low=smoothstep(.05,.6,q.g)*exp(-y*1.3),foot=wall*exp(-y*2.1);
+  sAo=mix(1.,(1.-.62*tall)*(1.-.5*low)*(1.-.42*foot)*(n.y<-.5?.6:1.),inside);
+  diffuseColor.rgb*=.8+.42*mix(a,b,.4);
+  diffuseColor.rgb=mix(diffuseColor.rgb,sDirt*(.55+.5*b),wall*inside*.6*smoothstep(1.25,0.,y+(a-.5)*2.4)); }`).replace('#include <aomap_fragment>', `#include <aomap_fragment>
+reflectedLight.indirectDiffuse*=sAo;reflectedLight.indirectSpecular*=sAo;reflectedLight.directDiffuse*=mix(1.,sAo,.4);`);
+  }; return m;
+}
 let cache = null;
 function makeMaterials(size) {
-  if (cache?.size === size) return cache.mats; const mats = createMaterials(size); cache = { size, mats }; return mats;
+  if (cache?.size === size) return cache.mats; const mats = createMaterials(size); for (const [k, m] of Object.entries(mats)) if (m.isMeshStandardMaterial && !['glass', 'cloth'].includes(k)) shaded(m); cache = { size, mats }; return mats;
 }
 function createMaterials(size) {
   const std = (t, extra) => new THREE.MeshStandardMaterial({ ...t, vertexColors: true, roughness: .95, metalness: 0, ...extra });
@@ -144,12 +172,12 @@ const boulder = (x, y, z, r, tint, sy = 1, fine = 2) => { let g = new THREE.Icos
 function cliff(x, z, W, D, h) { const along = W > D, len = along ? W : D, out = along ? Math.sign(z - 32) : Math.sign(x - 42); add('rock', box(W, h, D, 7), x, h / 2, z, '#c4714c'); for (let t = -len / 2; t <= len / 2; t += 2.6) for (const [y, r] of [[1.2, 2.2], [4.4, 2.9], [7.6, 3.4]]) { const o = out * (r * 1.02 - .95 + rr(0, .5)); boulder(along ? x + t + rr(-.6, .6) : x + o, y, along ? z + o : z + t + rr(-.6, .6), r, ['#c4714c', '#b5623f', '#d08259'][Math.floor(rand() * 3)], 1.05); } }
 
 const THEMES = {
-  town: { sunUp: 43, sunAt: 38, haze: 3.2, blue: 1.1, fog: 0xe3cda6, far: 330, light: 0xffe2b4, power: 3.6, sky: 1, ground: ['sand', '#f4dfba'], floor: ['stone', '#efdcb6'], tint: PLASTER, dust: [.86, .7, .47] },
-  port: { sunUp: 34, sunAt: -40, haze: 7, blue: 1.6, fog: 0xc3d0d4, far: 260, light: 0xfff0dc, power: 3.1, sky: 1, ground: ['concrete', '#c9c8c0'], floor: ['concrete', '#a9aba6'], tint: PLASTER, dust: [.78, .83, .85] },
-  fort: { sunUp: 36, sunAt: 58, haze: 5, blue: 2.4, fog: 0xdf9a70, far: 300, light: 0xffb070, power: 4.2, sky: 1, ground: ['sand', '#d9966a'], floor: ['stone', '#d79f78'], tint: ['#d99a72', '#c98660', '#e0a884'], dust: [.8, .47, .3] },
+  town: { sunUp: 43, sunAt: 38, haze: 3.2, blue: 1.1, fog: 0xe3cda6, far: 330, light: 0xffe2b4, power: 3.6, sky: 1, ground: ['sand', '#f4dfba'], floor: ['stone', '#efdcb6'], tint: PLASTER, dirt: '#b08a58', dust: [.86, .7, .47] },
+  port: { sunUp: 34, sunAt: -40, haze: 7, blue: 1.6, fog: 0xc3d0d4, far: 260, light: 0xfff0dc, power: 3.1, sky: 1, ground: ['concrete', '#c9c8c0'], floor: ['concrete', '#a9aba6'], tint: PLASTER, dirt: '#6f6c62', dust: [.78, .83, .85] },
+  fort: { sunUp: 36, sunAt: 58, haze: 5, blue: 2.4, fog: 0xdf9a70, far: 300, light: 0xffb070, power: 4.2, sky: 1, ground: ['sand', '#d9966a'], floor: ['stone', '#d79f78'], tint: ['#d99a72', '#c98660', '#e0a884'], dirt: '#9c5836', dust: [.8, .47, .3] },
 };
 export function buildTown(root, renderer, low) {
-  seed = 7; const scene = new THREE.Group(), th = THEMES[M.MAP.theme], kind = M.MAP.theme; root.add(scene);
+  seed = 7; const scene = new THREE.Group(), th = THEMES[M.MAP.theme], kind = M.MAP.theme; root.add(scene); shadeMap(); shade.dirt.value.set(th.dirt);
   const LX = M.GW * 2, LZ = M.GD * 2, mats = makeMaterials(low ? 256 : 512);
   // Sky and light
   const sky = new Sky(), dir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - th.sunUp), THREE.MathUtils.degToRad(th.sunAt)), u = sky.material.uniforms; sky.scale.setScalar(900); u.turbidity.value = th.haze; u.rayleigh.value = th.blue; u.mieCoefficient.value = .004; u.mieDirectionalG.value = .8; u.sunPosition.value.copy(dir);
