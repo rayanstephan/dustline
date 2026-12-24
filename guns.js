@@ -1,52 +1,87 @@
 // Weapon and pickup models. Every gun points down -z with the right hand at the origin.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 const mt = (color, roughness, metalness) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
-const STEEL = mt(0x2c2e31, .42, .75), BLACK = mt(0x1a1b1d, .7, .15), TAN = mt(0x7a6443, .75, .05), WOOD = mt(0x6d4122, .55, .05), BRIGHT = mt(0xaab0b5, .28, .9), GLASS = mt(0x35203a, .08, .6), RED = new THREE.MeshBasicMaterial({ color: 0xff3020 });
-const side = (g, mat, pts, thick, x = 0, bevel = .004) => { const s = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(-z, y))), e = new THREE.ExtrudeGeometry(s, { depth: thick - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2 }); e.translate(0, 0, -thick / 2 + bevel); e.rotateY(Math.PI / 2); const m = new THREE.Mesh(e, mat); m.position.x = x; g.add(m); return m; };
-const rod = (g, mat, r, z0, z1, y = 0, x = 0, r2 = r) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r2, Math.abs(z1 - z0), 14), mat); m.rotation.x = Math.PI / 2; m.position.set(x, y, (z0 + z1) / 2); g.add(m); return m; };
-const cube = (g, mat, w, h, d, x, y, z, rx = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.rotation.x = rx; g.add(m); return m; };
+// Gun parts share one photo of worn metal (tinted per material) and one of walnut
+const pic = (name, srgb) => { const t = new THREE.TextureLoader().load(`surfaces/${name}.webp`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+const WORN = pic('gun', true), ROUGH = pic('gun-r'), GRAIN = pic('gun-wood', true);
+const part = (color, roughness, metalness, map = WORN) => new THREE.MeshStandardMaterial({ color, roughness, metalness, map, roughnessMap: ROUGH, vertexColors: true });
+const STEEL = part(0x8b8984, .62, .8), BLACK = part(0x5f5c57, .85, .1), TAN = part(0x7d6a4b, .95, 0, null), WOOD = part(0xffffff, .7, 0, GRAIN), BRIGHT = part(0xe4e8ec, .42, .95), DARK = part(0x1c1b1a, 1, 0), GLASS = mt(0x35203a, .08, .6), RED = new THREE.MeshBasicMaterial({ color: 0xff3020 });
+// Texture coordinates in real size (one photo covers 25 cm) and a colour per corner: bevelled edges are rubbed brighter
+function dress(m, wear) {
+  const g = m.geometry, p = g.attributes.position, n = g.attributes.normal, uv = new Float32Array(p.count * 2), c = new Float32Array(p.count * 3), o = (p.count * .137 + Math.abs(p.getX(0) + p.getZ(0)) * 7) % 1;
+  for (let i = 0; i < p.count; i++) { const x = Math.abs(n.getX(i)), y = Math.abs(n.getY(i)), z = Math.abs(n.getZ(i)), [a, b] = x >= y && x >= z ? [p.getZ(i), p.getY(i)] : y >= z ? [p.getZ(i), p.getX(i)] : [p.getX(i), p.getY(i)]; uv[i * 2] = a * 4 + o; uv[i * 2 + 1] = b * 4 + o; c.fill(wear && x > .25 && x < .97 ? wear : 1, i * 3, i * 3 + 3); }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return m;
+}
+const side = (g, mat, pts, thick, x = 0, bevel = .004) => { const s = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(-z, y))), e = new THREE.ExtrudeGeometry(s, { depth: thick - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: bevel > .006 ? 4 : 2 }); e.translate(0, 0, -thick / 2 + bevel); e.rotateY(Math.PI / 2); const m = dress(new THREE.Mesh(bevel > .006 ? toCreasedNormals(e, .7) : e, mat), mat === WOOD ? 1.15 : mat === TAN ? 1.08 : 1.6); m.position.x = x; g.add(m); return m; };
+const rod = (g, mat, r, z0, z1, y = 0, x = 0, r2 = r) => { const m = dress(new THREE.Mesh(new THREE.CylinderGeometry(r, r2, Math.abs(z1 - z0), 18), mat)); m.rotation.x = Math.PI / 2; m.position.set(x, y, (z0 + z1) / 2); g.add(m); return m; };
+const cube = (g, mat, w, h, d, x, y, z, rx = 0) => { const m = dress(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)); m.position.set(x, y, z); m.rotation.x = rx; g.add(m); return m; };
+const pin = (g, mat, r, w, y, z) => { const m = dress(new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 12), mat)); m.rotation.z = Math.PI / 2; m.position.set(0, y, z); g.add(m); return m; };   // straight through the gun, side to side
+const trigger = g => side(g, STEEL, [[-.028, .02], [-.036, .02], [-.04, -.002], [-.034, -.014], [-.03, -.013], [-.033, 0]], .008, 0, .002);
 const grip = (g, m) => side(g, m, [[-.02, .03], [.045, .03], [.085, -.1], [.03, -.115], [-.01, -.03]], .032);
 const rail = (g, z0, z1, y) => { for (let z = z0; z > z1; z -= .018) cube(g, BLACK, .022, .007, .01, 0, y, z); };
-const guard = g => { const m = new THREE.Mesh(new THREE.TorusGeometry(.028, .004, 6, 14, Math.PI), BLACK); m.rotation.set(0, Math.PI / 2, Math.PI); m.position.set(0, .012, -.05); g.add(m); };
-const dot = (g, z, y) => { cube(g, BLACK, .034, .012, .06, 0, y, z); const r = new THREE.Mesh(new THREE.TorusGeometry(.02, .004, 8, 22), BLACK); r.position.set(0, y + .028, z); g.add(r); const d = new THREE.Mesh(new THREE.CircleGeometry(.0013, 10), RED); d.position.set(0, y + .028, z); g.add(d); };
+const guard = g => { trigger(g); const m = dress(new THREE.Mesh(new THREE.TorusGeometry(.028, .004, 6, 18, Math.PI), BLACK)); m.rotation.set(0, Math.PI / 2, Math.PI); m.position.set(0, .012, -.05); g.add(m); };
+// Red dot sight: a clamp, a hooded window and a turret
+const dot = (g, z, y) => { cube(g, BLACK, .034, .012, .06, 0, y, z); for (const x of [-.021, .021]) side(g, BLACK, [[z + .02, y], [z + .012, y + .054], [z - .026, y + .054], [z - .034, y]], .006, x, .002); cube(g, BLACK, .046, .006, .042, 0, y + .054, z - .007); pin(g, STEEL, .007, .056, y + .012, z - .005); const l = new THREE.Mesh(new THREE.PlaneGeometry(.038, .046), LENS); l.position.set(0, y + .029, z - .02); g.add(l); const d = new THREE.Mesh(new THREE.CircleGeometry(.0013, 10), RED); d.position.set(0, y + .028, z); g.add(d); };
+const LENS = new THREE.MeshStandardMaterial({ color: 0x6fa0b8, roughness: .05, metalness: .4, transparent: true, opacity: .1, depthWrite: false });
 
 // Merge a model's parts into one mesh per material, so a match with many players stays cheap to draw
 function bake(g, keep, gold) {
   g.updateMatrixWorld(true); const by = new Map(), out = new THREE.Group(); out.userData = g.userData;
-  for (const m of [...g.children]) { if (m === keep) continue; m.traverse(o => { if (!o.isMesh) return; const q = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld); q.clearGroups(); for (const k of Object.keys(q.attributes)) if (!['position', 'normal', 'uv'].includes(k)) q.deleteAttribute(k); const k = o.material, u = gold && (o.geometry.type === 'ExtrudeGeometry' || ![RED, BLACK, GLASS].includes(k)) ? GOLD : k; if (!by.has(u)) by.set(u, []); by.get(u).push(q); }); }
+  for (const m of [...g.children]) { if (m === keep) continue; m.traverse(o => { if (!o.isMesh) return; const q = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld); q.clearGroups(); for (const k of Object.keys(q.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) q.deleteAttribute(k); if (!q.attributes.color) q.setAttribute('color', new THREE.BufferAttribute(new Float32Array(q.attributes.position.count * 3).fill(1), 3)); const k = o.material, u = gold && (o.geometry.type === 'ExtrudeGeometry' || ![RED, BLACK, DARK, GLASS, LENS].includes(k)) ? GOLD : k; if (!by.has(u)) by.set(u, []); by.get(u).push(q); }); }
   for (const [m, l] of by) { const o = new THREE.Mesh(mergeGeometries(l), m); o.castShadow = true; out.add(o); } if (keep) { keep.name = 'mag'; out.add(keep); } return out;
 }
-const GOLD = mt(0xd9a531, .24, 1), stock = {};
+const GOLD = part(0xffc648, .36, 1), stock = {};
+// The pistol is a scanned real one. Until it has loaded, or if it cannot, the built one below stands in.
+let scan = null;
+export async function loadGuns() {
+  try {
+    const [m, map, normalMap, arm] = await Promise.all([new GLTFLoader().loadAsync('pistol.glb'), ...[['pistol', 1], ['pistol-n'], ['pistol-r']].map(([n, srgb]) => new THREE.TextureLoader().loadAsync(`surfaces/${n}.webp`).then(t => { t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; }))]);
+    const mat = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: arm, metalnessMap: arm, metalness: 1, color: 0xb8b8b8 }); m.scene.traverse(o => { if (o.isMesh) o.material = mat; }); m.scene.rotation.y = Math.PI / 2; m.scene.position.set(0, -.01, .02); m.scene.updateMatrixWorld(true);
+    scan = m.scene; delete stock.pistolfalse; delete stock.pistoltrue;
+  } catch (e) { console.warn('Pistol scan did not load', e); }
+}
 export function makeGun(id, gold = false) { const p = stock[id + gold] ||= bake(...(q => [q, q.userData.mag])(modelGun(id)), gold), c = p.clone(); c.userData = { ...p.userData, mag: c.getObjectByName('mag') || null }; return c; }
 function modelGun(id) {
   const g = new THREE.Group(), info = { muzzle: -.5, fore: [0, .02, -.3], sight: .1, mag: null, hold: [.115, -.15, -.42] };
   if (id === 'rifle') {
-    side(g, BLACK, [[.1, .035], [.1, .085], [-.17, .085], [-.17, .03], [-.12, .012], [.02, .012]], .046); side(g, TAN, [[-.17, .032], [-.17, .08], [-.44, .076], [-.44, .036]], .048); rail(g, .08, -.42, .089);
-    rod(g, STEEL, .0095, -.44, -.6, .056); rod(g, BLACK, .014, -.6, -.66, .056); cube(g, BLACK, .008, .04, .012, 0, .09, -.42);
-    rod(g, BLACK, .014, .1, .2, .062); side(g, TAN, [[.17, .082], [.33, .085], [.335, -.045], [.305, -.05], [.27, .025], [.17, .04]], .036); grip(g, TAN); guard(g); dot(g, -.03, .098);
-    info.mag = side(g, STEEL, [[-.075, .02], [-.135, .02], [-.165, -.15], [-.105, -.165]], .026); info.muzzle = -.67; info.fore = [0, .028, -.31]; info.sight = .126;
+    side(g, BLACK, [[.1, .05], [.1, .083], [-.17, .083], [-.17, .046], [-.02, .046]], .042); side(g, BLACK, [[.1, .046], [.1, .03], [.05, .012], [-.055, .012], [-.062, -.012], [-.145, -.012], [-.15, .046]], .038);
+    cube(g, DARK, .002, .02, .062, .021, .066, -.045); cube(g, BRIGHT, .002, .013, .05, .0215, .067, -.05); side(g, BLACK, [[.02, .056], [.02, .078], [.006, .074], [.006, .058]], .01, .024, .002); rod(g, BLACK, .008, .05, .02, .062, .026); cube(g, BLACK, .034, .008, .016, 0, .084, .104);
+    for (const [y, z] of [[.028, .062], [.028, -.128], [.02, .012], [.022, -.034]]) pin(g, STEEL, .0042, .0415, y, z); cube(g, STEEL, .004, .012, .016, -.021, .026, .03, .5); cube(g, STEEL, .003, .02, .012, .0205, .024, -.066);
+    side(g, TAN, [[-.17, .034], [-.17, .082], [-.44, .08], [-.44, .038]], .046, 0, .007); for (let z = -.2; z > -.43; z -= .044) { for (const x of [-.0232, .0232]) cube(g, DARK, .001, .009, .03, x, .058, z); cube(g, DARK, .009, .001, .03, 0, .0335, z); } rail(g, .09, -.43, .088);
+    rod(g, STEEL, .0095, -.44, -.6, .058); rod(g, STEEL, .014, -.47, -.495, .058); rod(g, BLACK, .0135, -.595, -.665, .058); for (let z = -.61; z > -.655; z -= .013) for (const x of [-.0128, .0128]) cube(g, DARK, .003, .007, .006, x, .058, z); side(g, BLACK, [[-.405, .088], [-.42, .118], [-.426, .118], [-.43, .088]], .008, 0, .002);
+    rod(g, BLACK, .0145, .1, .25, .062); for (let z = .125; z < .17; z += .014) rod(g, STEEL, .0155, z, z + .004, .062); side(g, TAN, [[.18, .084], [.315, .087], [.33, -.04], [.302, -.048], [.27, .012], [.2, .032]], .038, 0, .013); side(g, BLACK, [[.318, .088], [.332, .088], [.345, -.044], [.33, -.044]], .038); grip(g, TAN); guard(g); dot(g, -.03, .098);
+    info.mag = side(g, BLACK, [[-.068, .02], [-.138, .02], [-.142, -.05], [-.168, -.15], [-.1, -.168], [-.074, -.06]], .025); info.muzzle = -.67; info.fore = [0, .028, -.31]; info.sight = .126;
   }
   if (id === 'smg') {
-    side(g, BLACK, [[.09, .02], [.09, .08], [-.24, .08], [-.24, .025], [-.15, .01]], .044); rod(g, STEEL, .01, -.24, -.31, .052); rod(g, BLACK, .017, -.31, -.38, .052); rail(g, .07, -.22, .084); grip(g, BLACK); guard(g);
-    side(g, BLACK, [[-.19, .02], [-.225, .02], [-.235, -.075], [-.2, -.08]], .03); for (const x of [-.018, .018]) rod(g, STEEL, .004, .09, .27, .06, x); side(g, BLACK, [[.27, .085], [.285, .085], [.285, -.03], [.265, -.03]], .044);
-    cube(g, BLACK, .006, .022, .006, 0, .1, -.22); for (const x of [-.008, .008]) cube(g, BLACK, .005, .022, .006, x, .1, .05); info.mag = side(g, STEEL, [[-.09, .02], [-.13, .02], [-.15, -.17], [-.11, -.175]], .024); info.muzzle = -.39; info.fore = [0, -.025, -.205]; info.sight = .108;
+    side(g, BLACK, [[.09, .046], [.09, .08], [-.24, .08], [-.24, .046]], .042, 0, .006); side(g, BLACK, [[.09, .042], [.09, .022], [.03, .01], [-.08, .01], [-.085, -.03], [-.138, -.03], [-.142, .012], [-.235, .024], [-.24, .042]], .037);
+    cube(g, DARK, .002, .018, .05, .0212, .063, -.075); cube(g, BRIGHT, .002, .011, .042, .0216, .063, -.077); rod(g, STEEL, .005, -.13, -.17, .066, -.026); for (const [y, z] of [[.03, .068], [.026, .015], [.034, -.2]]) pin(g, STEEL, .004, .041, y, z); for (let z = -.165; z > -.23; z -= .02) for (const x of [-.0212, .0212]) cube(g, DARK, .001, .014, .009, x, .063, z);
+    rod(g, STEEL, .01, -.24, -.31, .058); rod(g, BLACK, .0175, -.3, -.39, .058); for (let z = -.312; z > -.385; z -= .012) rod(g, STEEL, .0181, z, z - .003, .058); rail(g, .07, -.22, .085); grip(g, BLACK); guard(g);
+    side(g, BLACK, [[-.185, .022], [-.225, .022], [-.235, -.075], [-.2, -.082]], .03, 0, .006); for (let y = -.01; y > -.07; y -= .014) cube(g, DARK, .0305, .003, .03, 0, y, -.209 + y * .12); for (const x of [-.018, .018]) rod(g, STEEL, .0045, .09, .27, .06, x); cube(g, BLACK, .046, .03, .02, 0, .058, .1); side(g, BLACK, [[.265, .085], [.285, .085], [.29, -.03], [.27, -.034]], .042, 0, .007);
+    side(g, BLACK, [[-.205, .086], [-.215, .112], [-.222, .112], [-.23, .086]], .007, 0, .002); for (const x of [-.009, .009]) cube(g, BLACK, .006, .024, .012, x, .1, .05); cube(g, BLACK, .026, .01, .018, 0, .092, .05);
+    info.mag = side(g, STEEL, [[-.09, .02], [-.132, .02], [-.152, -.17], [-.11, -.176]], .023); info.muzzle = -.39; info.fore = [0, -.025, -.205]; info.sight = .108;
   }
   if (id === 'shotgun') {
-    side(g, STEEL, [[.1, .015], [.1, .07], [.06, .085], [-.16, .085], [-.16, .012]], .044); rod(g, STEEL, .013, -.16, -.68, .068); rod(g, STEEL, .0125, -.16, -.55, .036); rod(g, WOOD, .026, -.25, -.44, .036); for (let z = -.27; z > -.43; z -= .022) rod(g, BLACK, .0265, z, z - .004, .036);
-    side(g, WOOD, [[.09, .065], [.09, .015], [.03, .005], [.05, -.045], [.12, -.03], [.38, -.07], [.385, .05], [.2, .055]], .036, 0, .008); guard(g); rod(g, BRIGHT, .004, -.665, -.673, .087); info.muzzle = -.69; info.fore = [0, .012, -.345]; info.sight = .092;
+    side(g, STEEL, [[.1, .015], [.1, .066], [.06, .085], [-.16, .087], [-.165, .012]], .042, 0, .006); cube(g, DARK, .002, .022, .075, .0212, .06, -.075); cube(g, BRIGHT, .002, .015, .068, .0216, .061, -.077); cube(g, DARK, .026, .002, .08, 0, .011, -.09); for (const [y, z] of [[.03, .05], [.028, -.02]]) pin(g, BRIGHT, .0042, .0425, y, z); pin(g, STEEL, .005, .05, .02, .02);
+    rod(g, STEEL, .0135, -.16, -.68, .068); rod(g, DARK, .0105, -.679, -.6805, .068); rod(g, STEEL, .0125, -.16, -.56, .036); rod(g, STEEL, .0145, -.55, -.575, .036); side(g, STEEL, [[-.535, .03], [-.535, .078], [-.55, .078], [-.55, .03]], .018, 0, .003); for (let z = -.17; z > -.66; z -= .03) cube(g, STEEL, .005, .006, .004, 0, .084, z); cube(g, STEEL, .008, .003, .5, 0, .0885, -.41);
+    rod(g, WOOD, .025, -.25, -.44, .036); rod(g, WOOD, .021, -.236, -.25, .036, 0, .025); rod(g, WOOD, .025, -.44, -.454, .036, 0, .02); for (let z = -.275; z > -.42; z -= .014) rod(g, WOOD, .0268, z, z - .007, .036);
+    side(g, WOOD, [[.095, .063], [.095, .015], [.04, .004], [.052, -.042], [.085, -.05], [.13, -.022], [.37, -.068], [.375, .048], [.2, .054], [.14, .05]], .038, 0, .014); side(g, BLACK, [[.375, .05], [.39, .05], [.386, -.07], [.37, -.07]], .037, 0, .004); guard(g); rod(g, BRIGHT, .004, -.665, -.673, .093); info.muzzle = -.69; info.fore = [0, .012, -.345]; info.sight = .092;
   }
   if (id === 'sniper') {
-    side(g, TAN, [[.09, .02], [.09, .062], [-.4, .055], [-.4, .022], [-.12, .005]], .046); rod(g, STEEL, .02, .08, -.17, .07); rod(g, STEEL, .011, -.17, -.84, .07); rod(g, BLACK, .018, -.84, -.93, .07); side(g, TAN, [[.08, .06], [.14, .045], [.2, .075], [.38, .075], [.385, -.06], [.33, -.06], [.2, .005], [.08, .015]], .04); side(g, BLACK, [[.385, .075], [.4, .075], [.4, -.06], [.385, -.06]], .042); grip(g, TAN); guard(g);
+    side(g, TAN, [[.09, .02], [.09, .062], [-.4, .055], [-.4, .022], [-.12, .005]], .046); rod(g, STEEL, .02, .08, -.17, .07); rod(g, STEEL, .011, -.17, -.84, .07); rod(g, BLACK, .018, -.84, -.93, .07); side(g, TAN, [[.08, .06], [.14, .045], [.2, .075], [.38, .075], [.385, -.06], [.33, -.06], [.2, .005], [.08, .015]], .042, 0, .013); side(g, BLACK, [[.385, .075], [.4, .075], [.4, -.06], [.385, -.06]], .042); grip(g, TAN); guard(g);
     rod(g, BLACK, .015, .1, -.12, .128); rod(g, BLACK, .023, .1, .05, .128, 0, .019); rod(g, BLACK, .021, -.12, -.2, .128, 0, .026); rod(g, GLASS, .022, -.2, -.202, .128); for (const z of [.03, -.09]) cube(g, BLACK, .018, .04, .02, 0, .1, z); cube(g, BLACK, .012, .022, .02, 0, .15, -.01); rod(g, BRIGHT, .005, .06, .07, .06, .045); cube(g, BRIGHT, .05, .007, .007, .035, .068, .055);
-    for (const s of [-1, 1]) { const m = rod(g, BLACK, .005, -.36, -.18, .012, s * .02); m.rotation.x += .05; } info.mag = side(g, BLACK, [[-.05, .02], [-.13, .02], [-.135, -.05], [-.055, -.05]], .03); info.muzzle = -.94; info.fore = [0, .008, -.28]; info.sight = .128;
+    for (const s of [-1, 1]) { const m = rod(g, BLACK, .005, -.36, -.18, .012, s * .02); m.rotation.x += .05; } cube(g, DARK, .002, .016, .07, .0205, .078, -.05); for (let z = -.86; z > -.92; z -= .018) for (const x of [-.017, .017]) cube(g, DARK, .004, .01, .009, x, .07, z); for (const [y, z] of [[.03, .05], [.03, -.16]]) pin(g, STEEL, .005, .048, y, z); side(g, TAN, [[.2, .078], [.34, .078], [.33, .1], [.215, .1]], .03, 0, .007); pin(g, BLACK, .009, .05, .128, -.01); info.mag = side(g, BLACK, [[-.05, .02], [-.13, .02], [-.135, -.05], [-.055, -.05]], .03); info.muzzle = -.94; info.fore = [0, .008, -.28]; info.sight = .128;
   }
-  if (id === 'pistol') {
+  if (id === 'pistol' && scan) {
+    const c = scan.clone(); g.add(c); c.traverse(o => { if (o.isMesh && (o.name === 'mag' || o.parent.name === 'mag')) info.mag = o; }); const m = info.mag; g.updateMatrixWorld(true); const q = m.geometry.clone().applyMatrix4(m.matrixWorld); m.removeFromParent(); info.mag = new THREE.Mesh(q, m.material); g.add(info.mag);
+    info.muzzle = -.16; info.fore = [-.022, -.03, .02]; info.sight = .073; info.hold = [.07, -.1, -.46]; info.small = true;
+  } else if (id === 'pistol') {
     side(g, STEEL, [[.045, .03], [.05, .064], [-.15, .064], [-.155, .032]], .027); side(g, BLACK, [[.045, .032], [-.145, .032], [-.14, .018], [-.02, .008], [.01, .005], [.035, -.1], [.085, -.095], [.05, .012]], .025); guard(g); rod(g, BLACK, .007, -.15, -.158, .048); cube(g, BLACK, .004, .008, .006, 0, .068, -.145); for (const x of [-.007, .007]) cube(g, BLACK, .004, .008, .006, x, .068, .04); for (let z = .035; z > .005; z -= .007) cube(g, BLACK, .0285, .026, .002, 0, .048, z);
     info.mag = side(g, STEEL, [[.036, -.095], [.082, -.09], [.084, -.104], [.038, -.108]], .024); info.muzzle = -.16; info.fore = [-.022, -.03, .02]; info.sight = .073; info.hold = [.07, -.1, -.46]; info.small = true;
   }
   if (id === 'knife') {
-    side(g, BLACK, [[.06, -.012], [.06, .014], [-.05, .014], [-.05, -.012]], .022, 0, .005); cube(g, STEEL, .03, .045, .008, 0, 0, -.055); side(g, BRIGHT, [[-.058, .014], [-.2, .014], [-.235, -.004], [-.21, -.013], [-.058, -.014]], .005, 0, .0018); info.muzzle = -.2; info.fore = null; info.hold = [.16, -.14, -.38]; info.small = true;
+    side(g, BLACK, [[.062, -.018], [.066, .012], [.03, .016], [0, .013], [-.05, .015], [-.05, -.013], [-.02, -.01], [.02, -.016]], .024, 0, .008); for (let z = -.036; z < .045; z += .012) cube(g, DARK, .0246, .02, .003, 0, .001, z); cube(g, STEEL, .02, .044, .007, 0, 0, -.054); side(g, STEEL, [[-.058, .015], [-.19, .015], [-.215, .008], [-.24, -.004], [-.21, -.004], [-.058, -.004]], .005, 0, .0015); side(g, BRIGHT, [[-.07, -.002], [-.21, -.002], [-.236, -.004], [-.205, -.014], [-.07, -.014]], .003, 0, .0012); cube(g, DARK, .0054, .003, .09, 0, .009, -.12); info.muzzle = -.2; info.fore = null; info.hold = [.16, -.14, -.38]; info.small = true;
   }
   g.userData = info; return g;
 }

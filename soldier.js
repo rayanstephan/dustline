@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { makeGun } from './guns.js';
+import { makeGun, loadGuns } from './guns.js';
 import { eyeHeight } from './sim.js';
 
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
@@ -10,17 +10,12 @@ const v1 = V(), v2 = V(), v3 = V(), v4 = V(), v5 = V(), q1 = Q(), q2 = Q(), q3 =
 let base = null, clips = {}, skins = [], armGeo = null;
 
 export async function loadSoldier() {
-  const pic = (src, srgb) => new THREE.TextureLoader().loadAsync(src).then(t => { t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; });
-  const [buf, col, nor] = await Promise.all([fetch('soldier.glb').then(r => { if (!r.ok) throw new Error('soldier ' + r.status); return r.arrayBuffer(); }), pic('soldier-color.jpg', true), pic('soldier-normal.jpg')]);
+  const pic = (src, srgb) => new THREE.TextureLoader().loadAsync(`surfaces/${src}.webp`).then(t => { t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; });
+  const [buf, normalMap, worn, ...looks] = await Promise.all([fetch('soldier.glb').then(r => { if (!r.ok) throw new Error('soldier ' + r.status); return r.arrayBuffer(); }), pic('soldier-n'), pic('soldier-r'), pic('soldier-0', true), pic('soldier-1', true), pic('soldier-2', true), loadGuns()]);
   const gltf = await new GLTFLoader().parseAsync(buf, ''); base = gltf.scene; for (const a of gltf.animations) clips[a.name] = a;
-  // Repaint the armour plates per side: sand for one team, slate for the other
-  const paint = (plate, stripe) => {
-    const c = document.createElement('canvas'), im = col.image; c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
-    for (let i = 0; i < p.length; i += 4) { const r = p[i], gr = p[i + 1], b = p[i + 2]; if (r > 80 && gr < r * .35) { p[i] = stripe[0] * r / 140; p[i + 1] = stripe[1] * r / 140; p[i + 2] = stripe[2] * r / 140; } else if (r > 90 && r > b * 1.25) { const l = (r * .5 + gr * .35 + b * .15) / 185; p[i] = plate[0] * l; p[i + 1] = plate[1] * l; p[i + 2] = plate[2] * l; } }
-    g.putImageData(d, 0, 0); const t = new THREE.CanvasTexture(c); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return new THREE.MeshStandardMaterial({ map: t, normalMap: nor, roughness: .78, metalness: .08 });
-  };
-  skins = [paint([176, 146, 104], [214, 120, 30]), paint([70, 84, 98], [60, 150, 215]), paint([92, 30, 26], [255, 96, 20])];
-  const visor = new THREE.MeshStandardMaterial({ color: 0x8a5a28, roughness: .16, metalness: 1, envMapIntensity: 1.6 });
+  // One set of camouflage gear per side: desert, urban blue and the red of the hunters
+  skins = looks.slice(0, 3).map(map => new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: worn, metalnessMap: worn, roughness: 1, metalness: 1 }));
+  const visor = new THREE.MeshStandardMaterial({ color: 0x23201c, roughness: .12, metalness: .9, envMapIntensity: 1.3 });
   base.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = o.receiveShadow = true; if (/visor/i.test(o.name)) { o.material = visor; o.userData.visor = true; } } });
   // Arms only, for the first person view
   base.traverse(o => { if (!o.isSkinnedMesh || o.userData.visor) return; const g = o.geometry, idx = g.index.array, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, keep = o.skeleton.bones.map(b => /(ForeArm|Hand)/.test(b.name) || /(Left|Right)Arm$/.test(b.name)), out = [];

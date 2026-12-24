@@ -19,5 +19,7 @@ When you change any file, raise every `?v=` number in `index.html` so that brows
 ## Credits
 
 - [three.js](https://threejs.org) and [PeerJS](https://peerjs.com), both MIT licensed.
-- Soldier model and motion: "Vanguard" from Adobe Mixamo, taken from the three.js examples.
-- Surface photos: [Poly Haven](https://polyhaven.com/textures), CC0. Used: rough_plaster_broken, medieval_blocks_05, gravelly_sand, sandstone_blocks_04, sandstone_blocks_05, cobblestone_floor_08, concrete_floor_02, concrete_wall_008, brown_planks_03, hessian_230, rusty_metal_02, container_side, cliff_side.
+- Soldier model and motion: "Vanguard" from Adobe Mixamo, taken from the three.js examples. Its textures are repainted: `surfaces/soldier-0`, `-1` and `-2` are the desert, blue and red gear.
+- Pistol: "Service Pistol" from [Poly Haven](https://polyhaven.com/models), CC0, simplified.
+- Skies: kloofendal_48d_partly_cloudy_puresky, sunflowers_puresky and evening_road_01_puresky from [Poly Haven](https://polyhaven.com/hdris), CC0.
+- Surface photos: [Poly Haven](https://polyhaven.com/textures), CC0. Used: rough_plaster_broken, medieval_blocks_05, gravelly_sand, sandstone_blocks_04, sandstone_blocks_05, cobblestone_floor_08, concrete_floor_02, concrete_wall_008, brown_planks_03, hessian_230, rusty_metal_02, container_side, cliff_side, blue_metal_plate, scuffed_cement, walnut_veneer.

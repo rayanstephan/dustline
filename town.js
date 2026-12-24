@@ -172,19 +172,33 @@ function rampart(x, z, W, D, h, c) {
 const boulder = (x, y, z, r, tint, sy = 1, fine = 2) => { let g = new THREE.IcosahedronGeometry(1, fine); g.deleteAttribute('uv'); g.deleteAttribute('normal'); g = mergeVertices(g); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); const p = g.attributes.position, q = rand() * 50; for (let i = 0; i < p.count; i++) { const a = p.getX(i), b = p.getY(i), c = p.getZ(i), n = .78 + noise(a * 1.7 + q + 9, b * 1.7 + c * 1.3 + 9, 64) * .34 + noise(a * 4 + q + 20, (b + c) * 4 + 20, 64) * .12; p.setXYZ(i, a * n, b * n, c * n); g.attributes.uv.setXY(i, (a + c * .7) * r / 5, (b + c * .3) * r / 5); } g.computeVertexNormals(); add('rock', g, x, y, z, tint, 0, 0, 0, [r, r * sy, r]); };
 function cliff(x, z, W, D, h) { const along = W > D, len = along ? W : D, out = along ? Math.sign(z - 32) : Math.sign(x - 42); add('rock', box(W, h, D, 7), x, h / 2, z, '#c4714c'); for (let t = -len / 2; t <= len / 2; t += 2.6) for (const [y, r] of [[1.2, 2.2], [4.4, 2.9], [7.6, 3.4]]) { const o = out * (r * 1.02 - .95 + rr(0, .5)); boulder(along ? x + t + rr(-.6, .6) : x + o, y, along ? z + o : z + t + rr(-.6, .6), r, ['#c4714c', '#b5623f', '#d08259'][Math.floor(rand() * 3)], 1.05); } }
 
+// A photo of a real sky, turned so that its sun sits where the light comes from. It melts into the haze at the
+// horizon. The computed sky behind it lights the scene, and shows until the photo has arrived.
+const skies = {};
+function clouds(scene, sky, kind, th, root) {
+  const t = skies[kind] ||= (() => { const x = new THREE.Texture(); x.colorSpace = THREE.SRGBColorSpace; x.wrapS = THREE.RepeatWrapping; x.generateMipmaps = false; x.minFilter = THREE.LinearFilter; const job = x.job = new THREE.ImageLoader().loadAsync(`surfaces/sky-${kind}.webp`).then(i => { x.image = i; x.needsUpdate = true; return true; }, () => { delete skies[kind]; }).finally(() => waiting.delete(job)); waiting.add(job); return x; })();
+  const m = new THREE.Mesh(new THREE.SphereGeometry(420, 40, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { map: { value: t }, haze: { value: root.fog.color }, sun: { value: new THREE.Vector2(...th.photo) }, at: { value: THREE.MathUtils.degToRad(th.sunAt) } },
+    vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader: `varying vec3 d;uniform sampler2D map;uniform vec3 haze;uniform vec2 sun;uniform float at;void main(){vec3 n=normalize(d);float h=asin(clamp(n.y,-1.,1.))*.63662;
+vec3 c=texture2D(map,vec2(sun.x-(atan(n.x,n.z)-at)*.159155,clamp(h,.004,.998))).rgb*sun.y;gl_FragColor=vec4(mix(haze,c,smoothstep(-.01,.16,h)),1.);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}` })); m.position.set(M.GW, 0, M.GD); m.frustumCulled = false; m.renderOrder = -1; m.visible = false; scene.add(m); t.job.then(ok => { if (ok) { m.visible = true; sky.visible = false; } });
+}
+
 const THEMES = {
-  town: { sunUp: 43, sunAt: 38, haze: 3.2, blue: 1.1, fog: 0xe3cda6, far: 330, light: 0xffe2b4, power: 3.6, sky: 1, ground: ['sand', '#f4dfba'], floor: ['paving', '#efdcb6'], tint: PLASTER, dirt: '#b08a58', dust: [.86, .7, .47] },
-  port: { sunUp: 34, sunAt: -40, haze: 7, blue: 1.6, fog: 0xc3d0d4, far: 260, light: 0xfff0dc, power: 3.1, sky: 1, ground: ['yard', '#c9c8c0'], floor: ['concrete', '#a9aba6'], tint: PLASTER, dirt: '#6f6c62', dust: [.78, .83, .85] },
-  fort: { sunUp: 36, sunAt: 58, haze: 5, blue: 2.4, fog: 0xdf9a70, far: 300, light: 0xffb070, power: 4.2, sky: 1, ground: ['sand', '#d9966a'], floor: ['paving', '#d79f78'], tint: ['#d99a72', '#c98660', '#e0a884'], dirt: '#9c5836', dust: [.8, .47, .3] },
+  town: { sunUp: 43, sunAt: 38, photo: [.595, 2.7], haze: 3.2, blue: 1.1, fog: 0xe3cda6, far: 330, light: 0xffe2b4, power: 3.6, sky: 1, ground: ['sand', '#f4dfba'], floor: ['paving', '#efdcb6'], tint: PLASTER, dirt: '#b08a58', dust: [.86, .7, .47] },
+  port: { sunUp: 34, sunAt: -40, photo: [.602, 1.9], haze: 7, blue: 1.6, fog: 0xc3d0d4, far: 260, light: 0xfff0dc, power: 3.1, sky: 1, ground: ['yard', '#c9c8c0'], floor: ['concrete', '#a9aba6'], tint: PLASTER, dirt: '#6f6c62', dust: [.78, .83, .85] },
+  fort: { sunUp: 36, sunAt: 58, photo: [.625, 1.9], haze: 5, blue: 2.4, fog: 0xdf9a70, far: 300, light: 0xffb070, power: 4.2, sky: 1, ground: ['sand', '#d9966a'], floor: ['paving', '#d79f78'], tint: ['#d99a72', '#c98660', '#e0a884'], dirt: '#9c5836', dust: [.8, .47, .3] },
 };
 export function buildTown(root, renderer, low) {
   seed = 7; const scene = new THREE.Group(), th = THEMES[M.MAP.theme], kind = M.MAP.theme; root.add(scene); shadeMap(); shade.dirt.value.set(th.dirt);
   const LX = M.GW * 2, LZ = M.GD * 2;
   // Sky and light
+  root.fog = new THREE.Fog(th.fog, 70, th.far);
   const sky = new Sky(), dir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - th.sunUp), THREE.MathUtils.degToRad(th.sunAt)), u = sky.material.uniforms; sky.scale.setScalar(900); u.turbidity.value = th.haze; u.rayleigh.value = th.blue; u.mieCoefficient.value = .004; u.mieDirectionalG.value = .8; u.sunPosition.value.copy(dir);
   const es = new THREE.Scene(); es.add(sky); const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 24), new THREE.MeshBasicMaterial({ color: 0x9a7b54 })); ground.rotation.x = -Math.PI / 2; ground.position.y = -3; es.add(ground);
-  const pm = new THREE.PMREMGenerator(renderer); const env = pm.fromScene(es, 0, .1, 1000); root.environment = env.texture; pm.dispose(); scene.add(sky);
-  root.fog = new THREE.Fog(th.fog, 70, th.far);
+  const pm = new THREE.PMREMGenerator(renderer); const env = pm.fromScene(es, 0, .1, 1000); root.environment = env.texture; pm.dispose(); scene.add(sky); clouds(scene, sky, kind, th, root);
   const sun = new THREE.DirectionalLight(th.light, th.power); sun.position.set(LX / 2 + dir.x * 90, dir.y * 90, LZ / 2 + dir.z * 90); sun.target.position.set(LX / 2, 0, LZ / 2); scene.add(sun, sun.target);
   sun.castShadow = true; sun.shadow.mapSize.setScalar(low ? 2048 : 4096); sun.shadow.bias = -.0004; sun.shadow.normalBias = .05; Object.assign(sun.shadow.camera, { left: -54, right: 54, top: 46, bottom: -46, near: 20, far: 170 });
 
