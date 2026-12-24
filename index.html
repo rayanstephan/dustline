@@ -3,12 +3,18 @@
 <head>
 <meta charset="utf-8">
 <title>Dustline</title>
+<script>
+// Phones keep a copy of this page for a while. Ask the site which version is current, and open that one if this copy is older.
+function freshen(){const mine=()=>+(document.documentElement.innerHTML.match(/main\.js\?v=(\d+)/)||[])[1]||0;
+fetch(location.pathname+'?check='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{const v=+(t.match(/main\.js\?v=(\d+)/)||[])[1]||0,go=()=>{if(v>mine()&&sessionStorage.fresh!=v&&!(window.dustline&&(dustline.room||dustline.sim))){sessionStorage.fresh=v;location.replace(location.pathname+'?v='+v+location.hash)}};document.readyState==='loading'?addEventListener('DOMContentLoaded',go):go()}).catch(()=>{})}
+freshen();document.addEventListener('visibilitychange',()=>{if(!document.hidden)freshen()});
+</script>
 <meta name="claude:search" content="A realistic first and third person team shooter with three maps: a desert town, a harbor and a canyon fort. Up to 16 fighters play bomb defusal, team deathmatch, gun game, co-op waves, hold the point, last standing and outbreak, and pick up weapons around the map. Works with keyboard and mouse or touch controls.">
 <meta name="viewport" content="viewport-fit=cover,width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;800&family=Barlow:wght@500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=12">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./map.js":"./map.js?v=12","./maps.js":"./maps.js?v=12","./sim.js":"./sim.js?v=12","./town.js":"./town.js?v=12","./guns.js":"./guns.js?v=12","./soldier.js":"./soldier.js?v=12","./fx.js":"./fx.js?v=12","./physics.js":"./physics.js?v=12","./net.js":"./net.js?v=12"}}</script>
+<link rel="stylesheet" href="style.css?v=13">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./map.js":"./map.js?v=13","./maps.js":"./maps.js?v=13","./sim.js":"./sim.js?v=13","./town.js":"./town.js?v=13","./guns.js":"./guns.js?v=13","./soldier.js":"./soldier.js?v=13","./fx.js":"./fx.js?v=13","./physics.js":"./physics.js?v=13","./net.js":"./net.js?v=13"}}</script>
 </head>
 <body>
 <canvas id="view" aria-label="Game view"></canvas>
@@ -90,7 +96,7 @@
     </div>
     <dl id="keys"></dl>
   </div>
-  <button id="resume" class="go">Resume</button><button id="arrange">Move controls</button><button id="quit" class="plain">Leave match</button>
+  <button id="resume" class="go">Resume</button><button id="arrange">Move controls</button><small id="version"></small><button id="quit" class="plain">Leave match</button>
 </section>
 
 <div id="arranger" hidden><p>Drag any button or stick to where you want it</p><button id="arrangeDone" class="go">Done</button><button id="arrangeReset">Reset</button></div>
@@ -100,6 +106,6 @@
   <div class="scroll"><table><thead><tr><th>Player</th><th>Kills</th><th>Deaths</th><th>Points</th></tr></thead><tbody id="rows"></tbody></table></div>
   <p id="waiting" hidden>Waiting for the host to go back to the room.</p><div id="after" hidden><button id="again" class="go">Play again</button><button id="home" class="plain">Main menu</button></div>
 </section>
-<script type="module" src="main.js?v=12"></script>
+<script type="module" src="main.js?v=13"></script>
 </body>
 </html>
