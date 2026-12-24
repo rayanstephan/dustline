@@ -100,7 +100,7 @@ addEventListener('wheel', e => { if (state === 'play') cycle(Math.sign(e.deltaY)
 // ---------- touch ----------
 // Laid out like a game controller: the left thumb moves, the right thumb has a clear space with a look stick, and the
 // buttons sit around that space. With `opt.pad` off, the right side is swipe-only. Fire buttons also turn while held.
-const looker = { id: null, cx: 0, cy: 0, x: 0, y: 0, full: 0 }, SPAN = 54; let onFoe = 0, sight = 0;
+const looker = { id: null, cx: 0, cy: 0, x: 0, y: 0, full: 0 }, SPAN = 54; let onFoe = 0, sight = 0, footY = 0, kickUp = 0, kickSide = 0;
 const dropLook = () => { looker.id = null; looker.x = looker.y = looker.full = 0; const el = $('look'); el.className = ''; el.style.transform = el.firstElementChild.style.transform = ''; };
 // Holding the look stick to one side keeps turning, faster the further it is pushed; near an enemy it slows down
 function lookStick(dt) {
@@ -156,12 +156,14 @@ function autoFire(dt) {
   sight = hit ? sight + dt : 0; if (sight > .1) input.fire = g.semi && w.ammo ? !me.held && me.cool <= 0 : true;
 }
 function readInput(dt) {
+  const eased = Math.min(1, dt * 18); pitch = Math.min(1.4, pitch + kickUp * eased); yaw += kickSide * eased; kickUp -= kickUp * eased; kickSide -= kickSide * eased;   // recoil is spread over a few frames
   const k = c => keys.has(c); if (k('ArrowLeft')) yaw += dt * 2.2; if (k('ArrowRight')) yaw -= dt * 2.2; if (k('ArrowUp')) pitch += dt * 1.4; if (k('ArrowDown')) pitch -= dt * 1.4;
   input.mx = (k('KeyD') ? 1 : 0) - (k('KeyA') ? 1 : 0) + stick.x; input.mz = (k('KeyS') ? 1 : 0) - (k('KeyW') ? 1 : 0) + stick.y; input.fire = k('fire') || tch.fireL || tch.fireR; input.jump = k('Space') || tch.jump; input.crouch = k('KeyC') || tch.duck; input.walk = k('ShiftLeft') || k('ShiftRight') || (style === 'fast' && stick.y < -.85 && Math.abs(stick.x) < .5); input.ads = (k('aim') || tch.aim) && !!GUNS[me.guns[me.slot].id].zoom && !me.reload; input.use = k('KeyE') || tch.use;
   if (looker.id !== null) lookStick(dt);
   if (me.alive && (opt.help || opt.pad)) {                                  // gentle pull towards an enemy already near the crosshair
     let best = null, bs = TOUCH ? .12 : .05; for (const e of sim.ents) if (e.alive && sim.foe(me, e)) { const dx = e.x - me.x, dz = e.z - me.z, d = Math.hypot(dx, dz); if (d > 60) continue; const py = Math.atan2(e.y + eyeHeight(e) - .35 - me.y - eyeHeight(me), d); let a = (Math.atan2(-dx, -dz) - yaw) % (Math.PI * 2); if (a > Math.PI) a -= Math.PI * 2; if (a < -Math.PI) a += Math.PI * 2; const s = Math.hypot(a, py - pitch); if (s < bs && M.canSee(me.x, me.y + eyeHeight(me), me.z, e.x, e.y + 1.3, e.z)) { bs = s; best = [a, py - pitch]; } }
-    onFoe = best ? 1 : 0; if (best && opt.help) { const r = Math.min(1, dt * (input.fire ? 7 : 3)) * (performance.now() - swiped < 90 ? .25 : 1); yaw += best[0] * r; pitch += best[1] * r; }
+    onFoe = best ? 1 : 0; if (best && opt.help && (input.fire || performance.now() - swiped < 500 || !TOUCH)) {   // never turns the view by itself
+      const r = Math.min(1, dt * (input.fire ? 7 : 3)) * (performance.now() - swiped < 90 ? .25 : 1); yaw += best[0] * r; pitch += best[1] * r; }
   }
   if (third && me.alive) {                                     // shoot at what the camera is pointing at
     const f = V(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)), c = cam.position, h = M.trace(c.x, c.y, c.z, f.x, f.y, f.z, 120); let d = h ? h.d : 120; for (const e of sim.ents) if (e.alive && sim.foe(me, e)) { const b = sim.hitBody(e, c.x, c.y, c.z, f.x, f.y, f.z, d, 0); if (b) d = b.d; } d = Math.max(d, 4.5);
@@ -185,7 +187,7 @@ function handle() {
     const who = sim.ents[e.id], b = bodies[e.id], mine = who === me;
     if (e.t === 'shot') {
       const g = b.gun?.userData, fp = mine && !third, eye = who.y + eyeHeight(who); let mz;
-      if (fp) { const p = (arms.muzzle || V(.1, -.1, -.6)).clone(); mz = p.applyMatrix4(cam.matrixWorld); arms.fire(e.gun === 'knife'); if (e.gun !== 'knife') { pitch += GUNS[e.gun].kick * .22; yaw += (Math.random() - .5) * GUNS[e.gun].kick * .3; } } else if (b.gun) { mz = V(0, .05, g.muzzle).applyMatrix4(b.gun.matrixWorld); } else mz = V(who.x, eye, who.z);
+      if (fp) { const p = (arms.muzzle || V(.1, -.1, -.6)).clone(); mz = p.applyMatrix4(cam.matrixWorld); arms.fire(e.gun === 'knife'); if (e.gun !== 'knife') { kickUp += GUNS[e.gun].kick * .22; kickSide += (Math.random() - .5) * GUNS[e.gun].kick * .2; } } else if (b.gun) { mz = V(0, .05, g.muzzle).applyMatrix4(b.gun.matrixWorld); } else mz = V(who.x, eye, who.z);
       b.kick = 1; if (e.gun === 'knife') { b.stab = .3; Sound.gun('knife', mine ? undefined : who.x, who.z); }
       else { const h0 = e.hits[0]; if (fp) { fx.glow(mz.x, mz.y, mz.z, 6, 22); fx.muzzle(mz.x + h0.dx * .1, mz.y, mz.z + h0.dz * .1, h0.dx, h0.dy, h0.dz); } else fx.muzzle(mz.x, mz.y, mz.z, h0.dx, h0.dy, h0.dz); Sound.gun(e.gun, mine ? undefined : who.x, who.z); }
       for (const h of e.hits) { if (e.gun !== 'knife') fx.tracer(mz.x, mz.y, mz.z, h.x, h.y, h.z); if (h.who >= 0) { const o = sim.ents[h.who]; if (o === me && !third) continue; fx.hit(h, M.heightAt(h.x, h.z) > o.y + .5 ? o.y : M.heightAt(h.x, h.z), M.trace(h.x, h.y, h.z, h.dx, h.dy, h.dz, 2.4)); } else if (h.n) { fx.wall(h); if (Math.random() < .5) Sound.hiss('bandpass', 1800, 500, .07, .25, h.x, h.z); } }
@@ -286,7 +288,9 @@ function camera(dt) {
   if (!sim) return void menuScene(dt);
   shake *= Math.exp(-dt * 6); const g = GUNS[me.guns[me.slot].id], w = !me.alive && watch?.alive ? watch : null, z = me.alive && input.ads ? g.zoom || 1 : 1, wide = innerWidth < innerHeight ? 88 : 74; fov += (wide / (third && !g.scope ? 1 + (z - 1) * .6 : z) + (me.sprint ? 5 : 0) - fov) * Math.min(1, dt * 14); setFov(fov);
   const inside = me.alive && (!third || (g.scope && input.ads)); let e = w || me, y = w ? w.yaw : yaw, p = w ? w.pitch * .5 : me.alive ? pitch : -.35; const r = shake * .03; cam.rotation.set(p + (Math.random() - .5) * r, y + (Math.random() - .5) * r, 0, 'YXZ');
-  if (inside) { const bob = me.ground ? Math.min(1, Math.hypot(me.vx, me.vz) / 5) * .022 : 0; cam.position.set(me.x, me.y + eyeHeight(me) + Math.abs(Math.sin(arms.t)) * bob, me.z); }
+  if (inside) { // a slow, small, rounded step motion, and steps in the ground are climbed smoothly
+    if (Math.abs(me.y - footY) > .6 || !me.ground) footY = me.y; else footY += (me.y - footY) * Math.min(1, dt * 16);
+    cam.position.set(me.x, footY + eyeHeight(me) + Math.sin(arms.t) * .007 * arms.stride, me.z); }
   else { const o = V(e.x, e.y + (e.alive ? eyeHeight(e) + .12 : .9), e.z), aim = input.ads && e === me ? .6 : 1, back = V((e.alive ? .52 : 0), 0, (e.alive ? 2.5 : 3.6) * aim).applyEuler(cam.rotation), l = back.length(); back.normalize(); const h = M.trace(o.x, o.y, o.z, back.x, back.y, back.z, l + .25), d = h ? Math.max(.1, h.d - .25) : l; cam.position.copy(o).addScaledVector(back, d); }
   cam.updateMatrixWorld(); return inside;
 }
@@ -300,7 +304,7 @@ function tick(dt) {
     weather(run); arms.s.wear(skin(me)); const ahead = V(0, 0, -1).applyEuler(cam.rotation);
     sim.ents.forEach((e, i) => { const s = bodies[i], show = !(e === me && inside) && (e.alive || s.dead); s.root.visible = show; if (!e.alive && !s.dead && e.deaths === 0) { s.root.visible = false; return; } if (e.alive) { const w = e.guns[e.slot]; if (w) s.hold(w.id, w.gold); s.wear(skin(e), e.heavy ? 1.15 : 1); } const ex = e.x - cam.position.x, ez = e.z - cam.position.z, d = Math.hypot(ex, ez); if (!opt.sharp && d > 5 && ex * ahead.x + ez * ahead.z < d * .1 && e !== me) { s.root.visible = false; if (blobs[i]) blobs[i].visible = false; return; } if (e === me && inside && !opt.sharp) return; if (opt.sharp || d < 28 || (frame + i) % 2 === 0) s.update(e, opt.sharp || d < 28 ? run : run * 2, true); s.root.visible = show || (e === me && e.alive && opt.sharp && !inside); if (blobs[i]) { blobs[i].visible = e.alive && show; blobs[i].position.set(e.x, M.heightAt(e.x, e.z) + .02, e.z); } });
     Sound.ear = { x: cam.position.x, z: cam.position.z, yaw: cam.rotation.y }; things(sim.time); if (state === 'play') { hud(); if (frame % 3 === 0) radar(); }
-    arms.update(me, run, look, input.ads); look[0] *= .5; look[1] *= .5; arms.light.position.set(2, 3, 1).applyEuler(new THREE.Euler(0, -yaw + .7, 0));
+    arms.update(me, run, look, input.ads); look[0] = look[1] = 0; arms.light.position.set(2, 3, 1).applyEuler(new THREE.Euler(0, -yaw + .7, 0));
   }
   fx.update(run || (sim ? 0 : dt)); town.sun.castShadow = true; renderer.shadowMap.autoUpdate = opt.sharp; if (!opt.sharp && !baked) { for (const s of bodies) s.root.visible = false; renderer.shadowMap.needsUpdate = true; baked = true; } if (opt.sharp) baked = false;
   renderer.clear(); renderer.render(scene, cam); if (sim && inside && !(GUNS[me.guns[me.slot].id].scope && input.ads)) { renderer.clearDepth(); const sh = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false; renderer.render(arms.scene, gunCam); renderer.shadowMap.autoUpdate = sh; }
