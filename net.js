@@ -31,7 +31,7 @@ export class GuestSim extends Sim {
   heard(m) {
     if (m.k === 's') { if (m.n <= this.seen) return; this.seen = m.n; this.snaps.push(m); if (this.snaps.length > 12) this.snaps.shift(); this.apply(m); }
     if (m.k === 'loot') this.loot = m.l.map(([id, kind, gun, x, y, z, gold]) => ({ id, kind, gold: !!gold, gun: gun || undefined, x, y, z, off: 0 }));
-    if (m.k === 'ev') for (const e of m.e) { if (e.id === this.meId && LOCAL.has(e.t)) continue; if (e.t === 'spawn' && e.id === this.meId) { const q = this.me; Object.assign(q, { x: e.x, y: e.y, z: e.z, yaw: e.yaw, vx: 0, vy: 0, vz: 0, alive: true, life: e.life, reload: 0, cool: 0, bloom: 0, work: 0, duck: 0 }); this.acted = -9; } this.events.push(e); }
+    if (m.k === 'ev') for (const e of m.e) { if (e.id === this.meId && LOCAL.has(e.t)) continue; if (e.t === 'spawn' && e.id === this.meId) { const q = this.me; Object.assign(q, { x: e.x, y: e.y, z: e.z, yaw: e.yaw, vx: 0, vy: 0, vz: 0, alive: true, life: e.life, reload: 0, cool: 0, bloom: 0, work: 0, duck: 0, climb: null, sore: 0 }); this.acted = -9; } if (e.id === this.meId && this.me.alive) { if (e.t === 'push') this.thrown(this.me, ...e.p); if (e.t === 'hurt' && e.by >= 0) this.stagger(this.me, e.n); } this.events.push(e); }
   }
   apply(m) {
     this.phase = m.p; this.clock = m.c; this.score = m.sc; this.round = m.r; this.attackers = m.a; this.plan = m.pl; this.left = m.l; this.wave = m.w; this.winner = m.wn; this.champ = m.ch; this.storm = { state: m.st[0], t: m.st[1] }; this.ring = m.rg && { x: m.rg[0], z: m.rg[1], r: m.rg[2] }; this.zone = m.zn && { x: m.zn[0], z: m.zn[1], r: m.zn[2], t: m.zn[3], own: m.zn[4] }; this.scans = m.sn;
