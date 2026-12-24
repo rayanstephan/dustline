@@ -142,7 +142,9 @@ function thumb(e) {
   if (opt.pad && (all.stick || all.look)) { if (stick.id !== null) return 'look'; if (looker.id !== null) return 'stick'; const [lx, ly] = mid('look'); return Math.hypot(e.clientX - sx, e.clientY - sy) < Math.hypot(e.clientX - lx, e.clientY - ly) ? 'stick' : 'look'; }
   const across = sx > innerWidth / 2 && all.stick ? innerWidth - e.clientX : e.clientX; return across < innerWidth * .42 ? 'stick' : opt.pad && across > innerWidth * .5 ? 'look' : '';
 }
-function wide() { const el = document.documentElement; try { el.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); } catch {} if (upright.matches) feed([['Turn your phone sideways for the best controls']]); }
+function wide() { const el = document.documentElement; try { el.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); } catch {} turnHint(); }
+function turnHint() { const old = $('feed').querySelector('.turn'); if (!upright.matches) return void old?.remove(); if (TOUCH && !old && state === 'play') { feed([['Turn your phone sideways for the best controls']]); $('feed').lastElementChild.classList.add('turn'); } }
+upright.addEventListener?.('change', turnHint);
 if (TOUCH) {
   document.body.classList.add('touching');
   const moveStick = e => {
