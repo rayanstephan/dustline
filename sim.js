@@ -172,7 +172,7 @@ export class Sim {
     let max = 5.6 * this.pace * (e.hunter ? 1.22 : e.heavy ? .62 : 1) * g.move * (e.slideT > 0 ? .8 + e.slideT * 1.5 : 1 - e.duck * .5) * (e.sprint ? st.sprint : 1) * (i.walk && st.sprint === 1 ? .5 : 1) * (i.ads ? .62 : 1) * (len ? 1 - .2 * Math.max(0, i.mz / len) - .08 * Math.abs(i.mx / len) : 1); if (frozen) max = 0;   // backwards and sideways are slower than straight ahead
     const s = Math.sin(e.yaw), c = Math.cos(e.yaw), wx = (i.mx * c + i.mz * s) * k * max, wz = (-i.mx * s + i.mz * c) * k * max;
     // Feet push with a limited force, so getting going, stopping and turning round all take a moment. In the air there is little to push against
-    const need = Math.hypot(wx - e.vx, wz - e.vz), a = need ? Math.min(1, dt * (e.ground ? e.slideT > 0 ? 9 : (len ? 30 : 26) * g.move : 6) / need) : 0; e.vx += (wx - e.vx) * a; e.vz += (wz - e.vz) * a;
+    const need = Math.hypot(wx - e.vx, wz - e.vz), a = need ? Math.min(1, dt * (e.ground ? e.slideT > 0 ? 9 : Math.min((len ? 32 : 28) * g.move, need * 15 + 1) : 6) / need) : 0; e.vx += (wx - e.vx) * a; e.vz += (wz - e.vz) * a;
     if (i.jump && e.ground && !frozen && !e.sore) {
       let up = 0; if (len) { const h = Math.hypot(wx, wz) || 1; for (const k of [.6, .9]) up = Math.max(up, M.heightAt(e.x + wx / h * k, e.z + wz / h * k) - e.y); }   // climb onto cover up to 2 m high
       this.emit('jump', { id: e.id }); if (up > .8 && up <= 2) { const h = Math.hypot(wx, wz) || 1; e.climb = { t: 0, from: e.y, top: e.y + up, x: wx / h, z: wz / h }; e.ground = false; return this.climbing(e, dt); } e.vy = 5.4; e.ground = false; }

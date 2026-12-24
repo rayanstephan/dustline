@@ -42,7 +42,8 @@ export async function loadGuns() {
     scan = m.scene; delete stock.pistolfalse; delete stock.pistoltrue;
   } catch (e) { console.warn('Pistol scan did not load', e); }
 }
-export function makeGun(id, gold = false) { const p = stock[id + gold] ||= bake(...(q => [q, q.userData.mag])(modelGun(id)), gold), c = p.clone(); c.userData = { ...p.userData, mag: c.getObjectByName('mag') || null }; return c; }
+export function makeGun(id, gold = false) { const p = stock[id + gold] ||= bake(...(q => [q, q.userData.mag])(modelGun(id)), gold), kept = p.userData; p.userData = {}; const c = p.clone(); p.userData = kept;   // cloning would otherwise write the whole magazine mesh out as text
+  c.userData = { ...kept, mag: c.getObjectByName('mag') || null }; return c; }
 function modelGun(id) {
   const g = new THREE.Group(), info = { muzzle: -.5, fore: [0, .02, -.3], sight: .1, mag: null, hold: [.115, -.15, -.42] };
   if (id === 'rifle') {

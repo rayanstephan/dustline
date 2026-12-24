@@ -4,7 +4,7 @@ import * as M from './map.js';
 import { MAPS } from './maps.js';
 import { Sim, GUNS, MODES, STYLES, TWISTS, LADDER, eyeHeight, blankInput } from './sim.js';
 import { buildTown, surfacesReady } from './town.js';
-import { makeLoot, makeNade, makeBomb } from './guns.js';
+import { makeGun, makeLoot, makeNade, makeBomb } from './guns.js';
 import { loadSoldier, Soldier, ViewModel } from './soldier.js';
 import { Props } from './physics.js';
 import { Effects, Sound, curtain } from './fx.js';
@@ -23,7 +23,7 @@ const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(74, 1, .06, 1
 let mode = opt.mode, style = opt.style, town, fx, sim = null, me = null, arms = null, bodies = [], blobs = [], lootView = new Map(), nadeView = new Map(), bomb, state = 'loading', input = blankInput(), yaw = 0, pitch = 0, third = false, fov = 74, shake = 0, room = null, watch = null, clock = performance.now(), menuT = 0, look = [0, 0], thick = 0, pings = [], lastPing = 0;
 
 let detail = 1, slowT = 0, slowN = 0;                          // drops the picture size a step at a time if frames take too long
-function pace(dt) { if (dt > .09) return; slowT += dt; if (++slowN < 45) return; const ms = slowT / slowN * 1000; slowT = slowN = 0; if (ms > 24 && detail > .55) { detail = Math.max(.55, detail - .15); resize(); } }
+function pace(dt) { if (dt > .09) return; slowT += dt; if (++slowN < 45) return; const ms = slowT / slowN * 1000; slowT = slowN = 0; if (ms > 20 && detail > .55) { detail = Math.max(.55, detail - .15); resize(); } }
 function resize() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, opt.sharp ? 1.75 : 1.25) * detail); renderer.setSize(w, h, false); cam.aspect = gunCam.aspect = w / h; gunCam.updateProjectionMatrix(); if (fx) fx.mat.uniforms.scale.value = renderer.domElement.height; }
 addEventListener('resize', () => { resize(); placeControls(); });
 
@@ -104,11 +104,11 @@ addEventListener('wheel', e => { if (state === 'play') cycle(Math.sign(e.deltaY)
 // Laid out like a game controller: the left thumb moves, the right thumb has a clear space with a look stick, and the
 // buttons sit around that space. With `opt.pad` off, the right side is swipe-only. Fire buttons also turn while held.
 const looker = { id: null, cx: 0, cy: 0, x: 0, y: 0, full: 0 }, SPAN = 54; let onFoe = 0, sight = 0, footY = 0, kickUp = 0, kickSide = 0;
-const dropLook = () => { looker.id = null; looker.x = looker.y = looker.full = 0; const el = $('look'); el.className = ''; el.style.transform = el.firstElementChild.style.transform = ''; };
+const dropLook = () => { looker.id = null; looker.x = looker.y = looker.sx = looker.sy = looker.full = 0; const el = $('look'); el.className = ''; el.style.transform = el.firstElementChild.style.transform = ''; };
 // Holding the look stick to one side keeps turning, faster the further it is pushed; near an enemy it slows down
 function lookStick(dt) {
-  const l = Math.hypot(looker.x, looker.y); if (l < .2) { looker.full = 0; return; } const s = Math.min(1, (l - .2) / .75) ** 1.5; looker.full = l > .9 ? Math.min(1, looker.full + dt * 2) : 0;
-  const k = s * (1 + looker.full * .5) * (onFoe ? .55 : 1) * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74 * dt; const down = opt.flip ? -looker.y : looker.y; yaw -= looker.x / l * k * 3; pitch = Math.max(-1.4, Math.min(1.4, pitch - down / l * k * 1.7)); look[0] += looker.x / l * k * 2; look[1] += down / l * k; swiped = performance.now();
+  const q = Math.min(1, dt * 28); looker.sx = (looker.sx || 0) + (looker.x - (looker.sx || 0)) * q; looker.sy = (looker.sy || 0) + (looker.y - (looker.sy || 0)) * q; const lx = looker.sx, ly = looker.sy, l = Math.hypot(lx, ly); if (l < .2) { looker.full = 0; return; } const s = Math.min(1, (l - .2) / .75) ** 1.5; looker.full = l > .9 ? Math.min(1, looker.full + dt * 2) : 0;
+  const k = s * (1 + looker.full * .5) * (onFoe ? .55 : 1) * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74 * dt; const down = opt.flip ? -ly : ly; yaw -= lx / l * k * 3; pitch = Math.max(-1.4, Math.min(1.4, pitch - down / l * k * 1.7)); look[0] += lx / l * k * 2; look[1] += down / l * k; swiped = performance.now();
 }
 const stick = { id: null, x: 0, y: 0, cx: 0, cy: 0, lock: false }, tch = { fireL: false, fireR: false, use: false, jump: false, aim: false, duck: false }, drags = new Map(), REACH = 52;
 const dropStick = () => { stick.id = null; stick.x = stick.y = 0; stick.lock = false; $('stick').style.transform = $('stick').firstElementChild.style.transform = ''; $('stick').className = ''; $('runLock').hidden = true; };
@@ -186,6 +186,7 @@ function autoFire(dt) {
   const wall = M.trace(me.x, ey, me.z, dx, dy, dz, far), max = wall ? wall.d : far, hit = sim.ents.some(e => e.alive && sim.foe(me, e) && sim.hitBody(e, me.x, ey, me.z, dx, dy, dz, max, g.reach ? .3 : .08));
   sight = hit ? sight + dt : 0; if (sight > .1) input.fire = g.semi && w.ammo ? !me.held && me.cool <= 0 : true;
 }
+const lean = [0, 0]; let boom = 9;
 function readInput(dt) {
   const eased = Math.min(1, dt * 18); pitch = Math.min(1.4, pitch + kickUp * eased); yaw += kickSide * eased; kickUp -= kickUp * eased; kickSide -= kickSide * eased;   // recoil is spread over a few frames
   const k = c => keys.has(c); if (k('ArrowLeft')) yaw += dt * 2.2; if (k('ArrowRight')) yaw -= dt * 2.2; if (k('ArrowUp')) pitch += dt * 1.4; if (k('ArrowDown')) pitch -= dt * 1.4;
@@ -199,7 +200,9 @@ function readInput(dt) {
   if (third && me.alive) {                                     // shoot at what the camera is pointing at
     const f = V(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)), c = cam.position, h = M.trace(c.x, c.y, c.z, f.x, f.y, f.z, 120); let d = h ? h.d : 120; for (const e of sim.ents) if (e.alive && sim.foe(me, e)) { const b = sim.hitBody(e, c.x, c.y, c.z, f.x, f.y, f.z, d, 0); if (b) d = b.d; } d = Math.max(d, 4.5);
     const tx = c.x + f.x * d - me.x, ty = c.y + f.y * d - me.y - eyeHeight(me), tz = c.z + f.z * d - me.z; input.yaw = Math.atan2(-tx, -tz); input.pitch = Math.atan2(ty, Math.hypot(tx, tz));
-  } else { input.yaw = yaw; input.pitch = pitch; }
+    // The hands and gun follow the view itself. Only a slowly changing share of the difference shows, or they would jerk each time the crosshair passes from something near to something far
+    const q = Math.min(1, dt * 4), w = Math.atan2(Math.sin(input.yaw - yaw), Math.cos(input.yaw - yaw)); lean[0] += (Math.max(-.12, Math.min(.12, w)) - lean[0]) * q; lean[1] += (Math.max(-.12, Math.min(.12, input.pitch - pitch)) - lean[1]) * q; bodies[me.id].view = { yaw: yaw + lean[0], pitch: pitch + lean[1] };
+  } else { input.yaw = yaw; input.pitch = pitch; bodies[me.id].view = null; }
   if (opt.auto && me.alive && !input.fire) autoFire(dt);
 }
 
@@ -216,7 +219,8 @@ const flash = (id, ms, cls = '') => { const el = $(id); el.className = cls; el.g
 // Loose things: brass from each shot, the old magazine on a reload, and the gun a falling soldier lets go of
 const clatter = (x, z, v) => Sound.hiss('bandpass', 2400, 900, .07, Math.min(.2, v * .05), x, z);
 function letGo(b, part, who, time) {
-  if (!b.gun) return; const fp = who === me && !third && part, src = part ? b.gun.userData.mag : b.gun; if (!src) return; b.gun.updateMatrixWorld(true); const m = src.clone(), at = V(), turn = new THREE.Quaternion(), hold = new THREE.Group(); m.traverse(o => { o.userData = {}; });
+  if (!b.gun) return; const fp = who === me && !third && part, src = part ? b.gun.userData.mag : b.gun; if (!src) return; b.gun.updateMatrixWorld(true); const kept = src.userData, m = (src.userData = {}, src.clone()), at = V(), turn = new THREE.Quaternion(), hold = new THREE.Group(); m.traverse(o => { o.userData = {}; });
+  src.userData = kept;
   if (part) { m.geometry.computeBoundingBox(); const c = m.geometry.boundingBox.getCenter(V()); hold.add(m); m.position.copy(c).negate(); m.quaternion.identity(); at.copy(c).applyMatrix4(b.gun.matrixWorld); } else { hold.add(m); m.position.set(0, 0, 0); m.quaternion.identity(); at.setFromMatrixPosition(b.gun.matrixWorld); }
   if (Math.hypot(at.x - who.x, at.z - who.z) > 1.2) at.set(who.x, who.y + 1.2, who.z);   // that body has not been drawn lately
   b.gun.getWorldQuaternion(turn); if (fp) { at.set(.12, -.42, -.45).applyMatrix4(cam.matrixWorld); turn.copy(cam.quaternion); } const p = b.push && !part ? b.push : null, k = p ? p.power * .35 : 0;
@@ -332,10 +336,10 @@ function camera(dt) {
   if (!sim) return void menuScene(dt);
   shake *= Math.exp(-dt * 6); const g = GUNS[me.guns[me.slot].id], w = !me.alive && watch?.alive ? watch : null, z = me.alive && input.ads ? g.zoom || 1 : 1, wide = innerWidth < innerHeight ? 88 : 74; fov += (wide / (third && !g.scope ? 1 + (z - 1) * .6 : z) + (me.sprint ? 5 : 0) - fov) * Math.min(1, dt * 14); setFov(fov);
   const inside = me.alive && (!third || (g.scope && input.ads)); let e = w || me, y = w ? w.yaw : yaw, p = w ? w.pitch * .5 : me.alive ? pitch : -.35; const r = shake * .03; cam.rotation.set(p + (Math.random() - .5) * r, y + (Math.random() - .5) * r, 0, 'YXZ');
+  if (Math.abs(me.y - footY) > .6 || !me.ground && !me.climb) footY = me.y; else footY += (me.y - footY) * Math.min(1, dt * 16);
   if (inside) { // a slow, small, rounded step motion, and steps in the ground are climbed smoothly
-    if (Math.abs(me.y - footY) > .6 || !me.ground && !me.climb) footY = me.y; else footY += (me.y - footY) * Math.min(1, dt * 16);
     cam.position.set(me.x, footY + eyeHeight(me) + Math.sin(arms.t) * .007 * arms.stride - (arms.dip || 0) * .55, me.z); }
-  else { const o = V(e.x, e.y + (e.alive ? eyeHeight(e) + .12 : .9), e.z), aim = input.ads && e === me ? .6 : 1, back = V((e.alive ? .52 : 0), 0, (e.alive ? 2.5 : 3.6) * aim).applyEuler(cam.rotation), l = back.length(); back.normalize(); const h = M.trace(o.x, o.y, o.z, back.x, back.y, back.z, l + .25), d = h ? Math.max(.1, h.d - .25) : l; cam.position.copy(o).addScaledVector(back, d); }
+  else { const o = V(e.x, (e === me ? footY : e.y) + (e.alive ? eyeHeight(e) + .12 : .9), e.z), aim = input.ads && e === me ? .6 : 1, back = V((e.alive ? .52 : 0), 0, (e.alive ? 2.5 : 3.6) * aim).applyEuler(cam.rotation), l = back.length(); back.normalize(); const h = M.trace(o.x, o.y, o.z, back.x, back.y, back.z, l + .25), want = h ? Math.max(.1, h.d - .25) : l; boom = want < boom ? Math.max(want, boom + (want - boom) * Math.min(1, dt * 30)) : boom + (want - boom) * Math.min(1, dt * 5); const d = Math.min(boom, h ? h.d - .08 : l * 1.5); cam.position.copy(o).addScaledVector(back, d); }
   cam.updateMatrixWorld(); return inside;
 }
 function setFov(f) { if (Math.abs(cam.fov - f) > .01) { cam.fov = f; cam.updateProjectionMatrix(); } }
@@ -346,7 +350,7 @@ function tick(dt) {
   const run = state === 'play' || state === 'over' || room ? dt : 0, inside = camera(state === 'pause' && !room ? 0 : dt); frame++;
   if (sim) {
     weather(run); arms.s.wear(skin(me)); const ahead = V(0, 0, -1).applyEuler(cam.rotation);
-    sim.ents.forEach((e, i) => { const s = bodies[i], show = !(e === me && inside) && (e.alive || s.dead); s.root.visible = show; if (!e.alive && !s.dead && e.deaths === 0) { s.root.visible = false; return; } if (e.alive && s.dead) s.revive(); if (e.alive) { const w = e.guns[e.slot]; if (w) s.hold(w.id, w.gold); s.wear(skin(e), e.heavy ? 1.15 : 1); } const ex = e.x - cam.position.x, ez = e.z - cam.position.z, d = Math.hypot(ex, ez); if (!opt.sharp && e.alive && d > 5 && ex * ahead.x + ez * ahead.z < d * .1 && e !== me) { s.root.visible = false; if (blobs[i]) blobs[i].visible = false; return; } if (e === me && inside && !opt.sharp) return; if (opt.sharp || d < 28 || (frame + i) % 2 === 0) s.update(e, opt.sharp || d < 28 ? run : run * 2, true); s.root.visible = show || (e === me && e.alive && opt.sharp && !inside); if (blobs[i]) { blobs[i].visible = e.alive && show; blobs[i].position.set(e.x, M.heightAt(e.x, e.z) + .02, e.z); } });
+    sim.ents.forEach((e, i) => { const s = bodies[i], show = !(e === me && inside) && (e.alive || s.dead); s.root.visible = show; if (!e.alive && !s.dead && e.deaths === 0) { s.root.visible = false; return; } if (e.alive && s.dead) s.revive(); if (e.alive) { const w = e.guns[e.slot]; if (w) s.hold(w.id, w.gold); s.wear(skin(e), e.heavy ? 1.15 : 1); } const ex = e.x - cam.position.x, ez = e.z - cam.position.z, d = Math.hypot(ex, ez); if (!opt.sharp && e.alive && d > 5 && ex * ahead.x + ez * ahead.z < d * .1 && e !== me) { s.root.visible = false; if (blobs[i]) blobs[i].visible = false; return; } if (e === me && inside && !opt.sharp) return; if (opt.sharp || d < 28 || (frame + i) % 2 === 0) s.update(e, opt.sharp || d < 28 ? run : run * 2, true); else if (e.alive) s.root.position.set(e.x, s.high ?? e.y, e.z); s.root.visible = show || (e === me && e.alive && opt.sharp && !inside); if (blobs[i]) { blobs[i].visible = e.alive && show; blobs[i].position.set(e.x, M.heightAt(e.x, e.z) + .02, e.z); } });
     Sound.ear = { x: cam.position.x, z: cam.position.z, yaw: cam.rotation.y }; things(sim.time); if (state === 'play') { hud(); if (frame % 3 === 0) radar(); }
     arms.update(me, run, look, input.ads); look[0] = look[1] = 0; arms.light.position.set(2, 3, 1).applyEuler(new THREE.Euler(0, -yaw + .7, 0));
   }
@@ -354,7 +358,9 @@ function tick(dt) {
   renderer.clear(); renderer.render(scene, cam); if (sim && inside && !(GUNS[me.guns[me.slot].id].scope && input.ads)) { renderer.clearDepth(); const sh = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false; renderer.render(arms.scene, gunCam); renderer.shadowMap.autoUpdate = sh; }
 }
 setInterval(() => { if (document.hidden && room?.hosting && sim && !window.dustline.hold) { const now = performance.now(), dt = Math.min(1.2, (now - clock) / 1000); clock = now; for (let l = dt; l > 1e-4; l -= 1 / 30) sim.step(Math.min(l, 1 / 30)); room.sync(sim, dt); sim.events.length = 0; } }, 50);
-function loop(now) { requestAnimationFrame(loop); const dt = Math.min(.1, (now - clock) / 1000); clock = now; if (window.dustline.hold) return; tick(dt); if (state === 'play') pace(dt); }
+// Screens refresh evenly, but the browser's clock wobbles. Even steps, with the difference paid back slowly, keep motion from shivering
+let even = 1 / 60, owed = 0;
+function loop(now) { requestAnimationFrame(loop); const dt = Math.min(.1, (now - clock) / 1000); clock = now; if (window.dustline.hold) return; let step = dt; if (Math.abs(dt - even) < even * .45) { even += (dt - even) * .05; owed += dt - even; const back = owed * .1; owed -= back; step = even + back; } else { even += (dt - even) * .15; owed = 0; } tick(step); if (state === 'play') pace(dt); }
 
 // ---------- playing with friends ----------
 const say = t => { $('roomNote').textContent = t; };
@@ -378,7 +384,7 @@ const invited = cleanCode(location.hash);
 window.dustline = { look: turn, get room() { return room; }, get state() { return state; }, hold: false, tick, start, get sim() { return sim; }, get me() { return me; }, input: () => input, aim: (y, p) => { yaw = y; pitch = p; }, view: v => { third = v; }, cam, renderer, opt, keys, scene, bodies: () => bodies, arms: () => arms, bodies: () => bodies, props: () => props, free: (x, y, z, ry, rx, f = 62) => { cam.position.set(x, y, z); cam.rotation.set(rx, ry, 0, 'YXZ'); setFov(f); cam.updateMatrixWorld(); renderer.clear(); renderer.render(scene, cam); } };
 (async () => {
   try {
-    await new Promise(r => setTimeout(r, 30)); M.loadMap(opt.map); scenery(); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); resize(); $('play').textContent = 'Loading soldiers'; await Promise.all([loadSoldier(), surfacesReady()]);
+    await new Promise(r => setTimeout(r, 30)); M.loadMap(opt.map); scenery(); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); resize(); $('play').textContent = 'Loading soldiers'; await Promise.all([loadSoldier(), surfacesReady()]); for (const id of Object.keys(GUNS)) makeGun(id);
     showSquad(true); state = 'menu'; record(); menuMap(); $('play').disabled = $('friends').disabled = false; $('play').textContent = 'Play'; if (invited.length === 6) { lobby(); $('joinCode').value = invited; say('You were invited. Type a name, then press Join.'); } requestAnimationFrame(loop);
   } catch (err) { console.error(err); $('play').textContent = 'Could not load'; $('record').textContent = 'The game could not start. Check your connection, then reload the page.'; }
 })();

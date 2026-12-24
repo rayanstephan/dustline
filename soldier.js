@@ -43,18 +43,20 @@ export class Soldier {
     this.fig.traverse(o => { if (o.isBone || /HeadTop/.test(o.name)) this.b[o.name.replace(/^mixamorig:?/, '')] = o; if (o.isSkinnedMesh) { if (!o.userData.visor) { o.material = skins[skin]; if (armsOnly) o.geometry = armGeo; } else if (armsOnly) o.visible = false; if (armsOnly) o.castShadow = false; } });
     this.mixer = new THREE.AnimationMixer(this.fig); this.act = {}; for (const n of ['Idle', 'Walk', 'Run']) { const a = this.mixer.clipAction(clips[n]); a.play(); a.weight = n === 'Idle' ? 1 : 0; this.act[n] = a; }
     this.hips = 0; this.w = [1, 0, 0]; this.dead = 0; this.kick = 0; this.fall = 0; this.fingers = [];
+    this.mixer.update(0); this.trunk = ['Spine', 'Spine1', 'Spine2'].map(n => [this.b[n], this.b[n].quaternion.clone()]);
     for (const s of ['Left', 'Right']) for (const f of ['Index', 'Middle', 'Ring', 'Pinky']) for (const k of [1, 2, 3]) { const b = this.b[`${s}Hand${f}${k}`]; if (b) this.fingers.push([b, b.quaternion.clone(), k, s]); }
     for (const [b, q, k, s] of this.fingers) b.quaternion.copy(q).multiply(q1.setFromAxisAngle(v1.set(0, 0, s === 'Left' ? 1 : -1), k === 1 ? .8 : 1.05));
     if (armsOnly) { this.mixer.update(0); } this.root.traverse(o => { o.userData.soldier = this; });
   }
   wear(k, size = 1) { if (this.skin !== k) { this.skin = k; this.fig.traverse(o => { if (o.isSkinnedMesh && !o.userData.visor) o.material = skins[k]; }); } if (this.root.scale.x !== size) this.root.scale.setScalar(size); }
-  hold(id, gold) { const key = id + (gold ? '*' : ''); if (this.gunId === key) return; if (this.gun) this.gun.visible = false; this.gunId = key; const g = this.guns[key] ||= makeGun(id, gold); if (!g.parent) this.root.add(g); g.visible = true; this.gun = g; }
+  hold(id, gold) { const key = id + (gold ? '*' : ''); if (this.gunId === key) return; if (this.gun) this.gun.visible = false; this.gunId = key; const g = this.guns[key] ||= makeGun(id, gold); if (!g.parent) this.root.add(g); g.visible = true; this.gun = g; this.draw = 1; }
   // Put both hands on the gun, whose world transform is already set
   grab(right, fwd, up, support = 1) {
     const b = this.b, info = this.gun.userData, g = this.gun; g.updateMatrixWorld(true);
     const h = v3.set(0, -.045, .03).applyMatrix4(g.matrixWorld).addScaledVector(fwd, -.075).addScaledVector(right, .02).clone();
     reach(b.RightArm, b.RightForeArm, b.RightHand, h, v1.copy(up).multiplyScalar(-1).addScaledVector(right, .75).clone()); this.wrist('Right', fwd, up, right, -1);
-    if (info.fore && support > .02) { const f = v3.set(...info.fore).applyMatrix4(g.matrixWorld).addScaledVector(fwd, -.075).addScaledVector(up, -.035).addScaledVector(right, -.03); if (support < 1) f.addScaledVector(up, -(1 - support) * .3); reach(b.LeftArm, b.LeftForeArm, b.LeftHand, f.clone(), v1.copy(up).multiplyScalar(-1).addScaledVector(right, -.55).clone()); this.wrist('Left', fwd, up, right, 1); }
+    let fore = info.fore; if (!this.arms) { const want = v1.set(...(fore || [-.2, -.12, -.02])); this.fore ||= want.clone(); this.fore.lerp(want, this.soon ?? 1); fore = this.fore.toArray(); support = .3 + support * .7; }   // the left hand glides between grips and never lets go in one frame
+    if (fore && support > .02) { const f = v3.set(...fore).applyMatrix4(g.matrixWorld).addScaledVector(fwd, -.075).addScaledVector(up, -.035).addScaledVector(right, -.03); if (support < 1) f.addScaledVector(up, -(1 - support) * .3); reach(b.LeftArm, b.LeftForeArm, b.LeftHand, f.clone(), v1.copy(up).multiplyScalar(-1).addScaledVector(right, -.55).clone()); this.wrist('Left', fwd, up, right, 1); }
   }
   wrist(s, fwd, up, right, sign) {                       // point the hand along the gun, palm turned in
     const h = this.b[s + 'Hand'], m = this.b[s + 'HandMiddle1'], i = this.b[s + 'HandIndex1'], p = this.b[s + 'HandPinky1']; if (!m) return; const o = V().setFromMatrixPosition(h.matrixWorld);
@@ -62,42 +64,51 @@ export class Soldier {
     const f = V().copy(fwd); across.addScaledVector(f, -across.dot(f)).normalize(); want.addScaledVector(f, -want.dot(f)).normalize(); const a = Math.atan2(V().crossVectors(across, want).dot(f), across.dot(want)); spinBone(h, f, a);
   }
 
+  // What the figure shows follows the rules smoothly: it eases into each turn instead of copying every jump
+  follow(e, dt) {
+    const wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), aim = this.view || e, jump = this.face === undefined || Math.hypot(e.x - this.root.position.x, e.z - this.root.position.z) > 1.5;
+    if (jump) { this.face = aim.yaw; this.nod = aim.pitch; this.spin = [0, 0]; this.high = e.y; }
+    else if (dt > 0) { const w = this.view ? 26 : 20; for (const [i, k, gap] of [[0, 'face', wrap(aim.yaw - this.face)], [1, 'nod', aim.pitch - this.nod]]) { const x = -gap, v = this.spin[i], q = (v + w * x) * dt, f = Math.exp(-w * dt); this.spin[i] = (v - w * q) * f; this[k] += (x + q) * f - x; } this.face = wrap(this.face); this.high = Math.abs(e.y - this.high) > .7 || !e.ground || !this.was?.ground ? e.y : this.high + (e.y - this.high) * Math.min(1, dt * 14); }
+    this.root.position.set(e.x, this.high, e.z);
+  }
   update(e, dt, near = true) {
-    const b = this.b, speed = Math.hypot(e.vx, e.vz), s = Math.sin(e.yaw), c = Math.cos(e.yaw);
-    if (e.alive || !this.dead) this.root.position.set(e.x, e.y, e.z);
-    if (!e.alive) return this.drop(e, dt, this.now); if (this.dead) this.revive();
+    if (!e.alive) { if (!this.dead) this.root.position.set(e.x, e.y, e.z); return this.drop(e, dt, this.now); } if (this.dead) this.revive();
+    this.follow(e, dt); const face = this.face, b = this.b, speed = Math.hypot(e.vx, e.vz), s = Math.sin(face), c = Math.cos(face);
     // Legs follow the direction of travel; the body above twists back to the aim
-    const rx = e.vx * c - e.vz * s, rz = e.vx * s + e.vz * c, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)); let back = false; this.foot ??= e.yaw;
-    if (speed > .5) { let turn = Math.atan2(-rx, -rz); if (Math.abs(turn) > 1.75) { back = true; turn -= Math.sign(turn) * Math.PI; } this.hips += (turn - this.hips) * Math.min(1, dt * 9); this.foot = e.yaw + this.hips; this.pivot = false; }
+    const rx = e.vx * c - e.vz * s, rz = e.vx * s + e.vz * c, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)); let back = false; this.foot ??= face;
+    if (speed > .5) { let turn = Math.atan2(-rx, -rz); if (Math.abs(turn) > (this.back ? 1.4 : 1.75)) { back = true; turn -= Math.sign(turn) * Math.PI; } { const x = this.hips - turn, q = ((this.swing || 0) + 13 * x) * dt, f = Math.exp(-13 * dt); this.swing = ((this.swing || 0) - 13 * q) * f; this.hips = turn + (x + q) * f; } this.foot = face + this.hips; this.pivot = false; this.back = back; }
     else { // Standing still: the feet stay where they are while the chest turns, then step round to catch up
-      const gap = wrap(this.foot - e.yaw); if (Math.abs(gap) > .85) this.pivot = true; else if (Math.abs(gap) < .06) this.pivot = false; if (this.pivot) this.foot -= gap * Math.min(1, dt * 7); this.hips = Math.max(-1.25, Math.min(1.25, wrap(this.foot - e.yaw))); this.foot = e.yaw + this.hips; }
+      const gap = wrap(this.foot - face); if (Math.abs(gap) > .85) this.pivot = true; else if (Math.abs(gap) < .06) this.pivot = false; if (this.pivot) this.foot -= gap * Math.min(1, dt * 7); this.swing = 0; this.hips = Math.max(-1.25, Math.min(1.25, wrap(this.foot - face))); this.foot = face + this.hips; }
     // Weight: the body leans into a start, out of a stop, and the knees give when it lands
     const w0 = this.was ||= { vx: e.vx, vz: e.vz, y: e.y, vy: 0, ground: true }, ia = dt > 0 ? 1 / dt : 0, q = Math.min(1, dt * 7); this.acc ||= [0, 0]; this.acc[0] += (Math.max(-26, Math.min(26, (e.vx - w0.vx) * ia)) - this.acc[0]) * q; this.acc[1] += (Math.max(-26, Math.min(26, (e.vz - w0.vz) * ia)) - this.acc[1]) * q;
     if (e.ground && !w0.ground && w0.vy < -2) { this.dip = Math.min(.3, -w0.vy * .036); this.dipT = 0; } this.dipT = (this.dipT || 0) + dt; const u = this.dipT / .1, sink = this.dip ? this.dip * u * Math.exp(1 - u) : 0; if (dt > 0) { w0.vy = (e.y - w0.y) * ia; w0.vx = e.vx; w0.vz = e.vz; w0.y = e.y; w0.ground = e.ground; }
-    const ry = e.yaw + this.hips, rs = Math.sin(ry), rc = Math.cos(ry), fwdA = -this.acc[0] * rs - this.acc[1] * rc, sideA = this.acc[0] * rc - this.acc[1] * rs; this.fig.rotation.set(-fwdA * .0085, 0, -sideA * .0085); this.flinch = (this.flinch || 0) * Math.exp(-dt * 8);
+    const ry = face + this.hips, rs = Math.sin(ry), rc = Math.cos(ry), fwdA = -this.acc[0] * rs - this.acc[1] * rc, sideA = this.acc[0] * rc - this.acc[1] * rs; this.fig.rotation.set(-fwdA * .0085, 0, -sideA * .0085); this.flinch = (this.flinch || 0) * Math.exp(-dt * 8);
     const run = Math.max(0, Math.min(1, (speed - 2) / 2)), move = Math.max(this.pivot ? .55 : 0, Math.min(1, speed / 1.1)), want = [1 - move, move * (1 - run), move * run]; ['Idle', 'Walk', 'Run'].forEach((n, i) => { this.w[i] += (want[i] - this.w[i]) * Math.min(1, dt * 10); this.act[n].setEffectiveWeight(this.w[i]); });
-    const dirn = back ? -1 : 1; this.act.Walk.setEffectiveTimeScale(dirn * Math.max(this.pivot ? 1.1 : .4, speed / 1.7)); this.act.Run.setEffectiveTimeScale(dirn * Math.max(.5, speed / 5)); if (!e.ground) this.act.Run.setEffectiveTimeScale(.15);
-    this.root.rotation.y = ry; this.mixer.update(dt); this.root.updateMatrixWorld(true); if (!near) { if (this.gun) this.place(e, dt); return; }
+    // Walking and running share one stride, so blending between them never makes the legs stumble. The pace matches the ground covered
+    const pace = (speed / 1.92 / 1.03 * (1 - run) + speed / 4.5 / .7 * run), rate = !e.ground ? .15 : Math.max(this.pivot ? .95 : .3, pace) * (back ? -1 : 1); this.stride = (((this.stride || 0) + rate * dt) % 1 + 1) % 1; for (const [n, o] of [['Walk', 0], ['Run', .1]]) { const q = this.act[n]; q.setEffectiveTimeScale(0); q.time = (this.stride + o) % 1 * q.getClip().duration; }
+    this.root.rotation.y = ry; this.mixer.update(dt); for (const [q, still] of this.trunk) q.quaternion.slerp(still, .65);   // someone aiming holds the chest steady while the legs work
+    this.root.updateMatrixWorld(true); if (!near) { if (this.gun) this.place(e, dt); return; }
     // Crouch and jump: lower the hips and keep the feet planted
     const low = e.duck * .5 + sink; if (low > .01 || !e.ground) { const fl = v1.setFromMatrixPosition(b.LeftFoot.matrixWorld).clone(), fr = v1.setFromMatrixPosition(b.RightFoot.matrixWorld).clone(); this.lower(low); const knee = V().set(-Math.sin(this.root.rotation.y), .1, -Math.cos(this.root.rotation.y)); if (!e.ground) { const up = Math.max(0, Math.min(1, .5 + w0.vy * .12)); fl.y += .12 + up * .2; fr.y += .04 + up * .12; fl.addScaledVector(knee, .1); fr.addScaledVector(knee, -.12 * up); } if (e.slideT > 0) { fl.addScaledVector(knee, .5); fr.addScaledVector(knee, .25); } reach(b.LeftUpLeg, b.LeftLeg, b.LeftFoot, fl, knee); reach(b.RightUpLeg, b.RightLeg, b.RightFoot, fr, knee); }
-    const right = V().set(c, 0, -s), p = Math.max(-1, Math.min(1, e.pitch)), lean = (speed > 3 ? -.12 : -.04) - e.duck * .3 - sink * .9;
+    const right = V().set(c, 0, -s), p = Math.max(-1, Math.min(1, this.nod)), lean = (speed > 3 ? -.12 : -.04) - e.duck * .3 - sink * .9;
     for (const n of ['Spine', 'Spine1', 'Spine2']) { spinBone(b[n], UP, (-this.hips - .38) / 3); spinBone(b[n], right, (p * .75 + lean) / 3); } if (Math.abs(this.flinch) > .01) { spinBone(b.Spine1, this.hitAxis, this.flinch); spinBone(b.Head, this.hitAxis, -this.flinch * .5); } spinBone(b.Head, UP, .3); spinBone(b.Head, right, -lean * .8 + p * .15);
     this.place(e, dt);
   }
   lower(d) { const h = this.b.Hips; v1.setFromMatrixPosition(h.matrixWorld); v1.y -= d; h.parent.worldToLocal(v1); h.position.copy(v1); h.updateMatrixWorld(true); }
   place(e, dt) {
-    this.kick *= Math.exp(-dt * 14); const g = this.gun; if (!g) return; const s = Math.sin(e.yaw), c = Math.cos(e.yaw), cp = Math.cos(e.pitch), sp = Math.sin(e.pitch), fwd = V().set(-s * cp, sp, -c * cp), right = V().set(c, 0, -s), up = V().crossVectors(right, fwd), small = g.userData.small, re = e.reload > 0 ? 1 : 0; this.re = (this.re || 0) + (re - (this.re || 0)) * Math.min(1, dt * 8);
-    const at = v1.setFromMatrixPosition(this.b.Spine2.matrixWorld).clone(); at.y += .2; at.addScaledVector(right, .13).addScaledVector(fwd, small ? .5 : .36 - this.kick * .06).addScaledVector(up, .03 - this.re * .1);
-    if (e.sprint || e.climb) { fwd.addScaledVector(right, -.7).addScaledVector(UP, -.35).normalize(); up.crossVectors(right.crossVectors(fwd, UP).normalize(), fwd); }
+    this.kick *= Math.exp(-dt * 14); const g = this.gun; if (!g) return; const s = Math.sin(this.face), c = Math.cos(this.face), cp = Math.cos(this.nod), sp = Math.sin(this.nod), fwd = V().set(-s * cp, sp, -c * cp), right = V().set(c, 0, -s), up = V().crossVectors(right, fwd), small = g.userData.small, re = e.reload > 0 ? 1 : 0; this.re = (this.re || 0) + (re - (this.re || 0)) * Math.min(1, dt * 8);
+    // The gun is carried by the chest, but the arms soak up most of each stride's bounce
+    const at = v1.setFromMatrixPosition(this.b.Spine2.matrixWorld).clone().sub(this.root.position), calm = this.carry ||= at.clone(); if (dt > 0) calm.lerp(at, Math.min(1, dt * 9)); if (calm.distanceTo(at) > .25) calm.copy(at); at.copy(calm).add(this.root.position); at.y += .2; this.soon = Math.min(1, dt * 11); const ease = (k, v, q) => (this[k] = (this[k] || 0) + (v - (this[k] || 0)) * Math.min(1, dt * q)), carry = ease('low', e.sprint || e.climb ? 1 : 0, 10); this.draw = Math.max(0, (this.draw || 0) - dt * 3.5); const drawn = ease('lowered', this.draw, 12); at.addScaledVector(right, .13).addScaledVector(fwd, ease('far', small ? .5 : .36, 9) - this.kick * .045).addScaledVector(up, .03 - this.re * .1);
+    if (carry > .01 || drawn > .01) { at.y -= drawn * .16; fwd.addScaledVector(right, -.7 * carry).addScaledVector(UP, -.35 * carry - drawn * .8).normalize(); up.crossVectors(right.crossVectors(fwd, UP).normalize(), fwd); }
     fwd.addScaledVector(up, this.kick * .05 + this.re * .35).normalize(); up.crossVectors(right, fwd); if (this.stab > 0) { this.stab -= dt; at.addScaledVector(fwd, Math.sin(this.stab / .3 * Math.PI) * .3); }
     const m = new THREE.Matrix4().makeBasis(right, up, v2.copy(fwd).negate()); m.setPosition(at); g.matrixAutoUpdate = true; m.premultiply(new THREE.Matrix4().copy(this.root.matrixWorld).invert()); m.decompose(g.position, g.quaternion, g.scale); this.grab(right, fwd, up, 1 - this.re * (.5 + .5 * Math.sin(e.reload * 6)));
   }
   // A hit from direction (x, y, z): the living flinch, and the dying are thrown by it
   struck(x, y, z, power, at, time) { this.push = { x, y, z, power, at, time }; this.hitAxis = V().set(z, 0, -x).normalize(); this.flinch = Math.min(.3, .07 + power * .06); }
-  revive() { this.dead = 0; this.limp?.end(); this.limp = this.push = null; this.foot = undefined; this.acc = [0, 0]; this.was = null; this.dip = 0; if (this.gun) this.gun.visible = true; }
+  revive() { this.dead = 0; this.limp?.end(); this.limp = this.push = null; this.foot = undefined; this.acc = [0, 0]; this.was = null; this.dip = 0; this.face = undefined; this.carry = null; if (this.gun) this.gun.visible = true; }
   drop(e, dt, time = 0) {
     if (!this.dead) {
-      this.dead = 1; this.fig.rotation.set(0, 0, 0); this.root.rotation.y = e.yaw + this.hips; this.root.updateMatrixWorld(true); const p = this.push && time - this.push.time < .5 ? this.push : null;
+      this.dead = 1; this.fig.rotation.set(0, 0, 0); this.root.rotation.y = (this.face ?? e.yaw) + this.hips; this.root.updateMatrixWorld(true); const p = this.push && time - this.push.time < .5 ? this.push : null;
       this.limp = new Ragdoll(this.b, { x: e.vx * .7, y: Math.max(-6, Math.min(1, e.vy || 0)), z: e.vz * .7 }, p, aimBone); this.push = null; if (this.gun) this.gun.visible = false;
     } this.limp.update(dt);
   }
