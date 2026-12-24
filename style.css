@@ -80,18 +80,24 @@ tr.us td{background:#f08a2433}tr.them td{background:#3fa4e633}tr.me td{font-weig
  #touch{--b:max(84px,calc(env(safe-area-inset-bottom) + 74px))}#bar{bottom:36px}#touch #tNade{right:calc(var(--r) + 84px);bottom:calc(var(--b) + 176px)}#stick{left:16px}#touch #tUse{right:50%;margin-right:-48px;bottom:calc(var(--b) + 250px)}}
 @media(max-height:350px){.touching #radar{width:100px;height:76px}#touch #tView,#touch #tPause,#touch #tMark{right:calc(max(12px,env(safe-area-inset-right)) + 108px)}#touch #runLock{display:none}}
 
-/* Two sticks: everything the right thumb does not need moves to a row above its space and a column beside it */
-.pad #touch #tLoad,.pad #touch #tDuck,.pad #touch #tJump,.pad #touch #tAim{width:54px;height:54px;bottom:calc(var(--b) + 184px)}
-.pad #touch #tAim{right:var(--r)}.pad #touch #tJump{right:calc(var(--r) + 60px)}.pad #touch #tDuck{right:calc(var(--r) + 120px)}.pad #touch #tLoad{right:calc(var(--r) + 180px)}
-.pad #touch #tFire{width:78px;height:78px;right:calc(var(--r) + 218px);bottom:calc(var(--b) + 88px)}.pad #touch #tNade{right:calc(var(--r) + 240px);bottom:calc(var(--b) + 184px)}
-.pad #touch #tUse{right:auto;left:calc(var(--l) + 190px);bottom:calc(var(--b) + 96px)}
+/* Two sticks: a column of buttons on the left edge with the move stick beside it, and the look stick on the right edge.
+   On phones with a notch the controls reach a little into the safe area, which only the camera needs. */
+.pad #touch{--l:max(8px,calc(env(safe-area-inset-left) - 14px));--r:max(8px,calc(env(safe-area-inset-right) - 14px));--b:max(8px,calc(env(safe-area-inset-bottom) - 8px));--s:54px;--g:6px}
+.pad #touch :is(#tJump,#tDuck,#tAim,#tLoad){right:auto;left:var(--l);width:var(--s);height:var(--s)}.pad #touch #tLoad{bottom:var(--b)}.pad #touch #tAim{bottom:calc(var(--b) + var(--s) + var(--g))}.pad #touch #tDuck{bottom:calc(var(--b) + 2*(var(--s) + var(--g)))}.pad #touch #tJump{bottom:calc(var(--b) + 3*(var(--s) + var(--g)))}
+.pad #touch #tFire2{left:var(--l);bottom:calc(var(--b) + 4*(var(--s) + var(--g)) + 4px);width:60px;height:60px}
+.pad #stick{left:calc(var(--l) + var(--s) + 10px);bottom:calc(var(--b) + 6px)}.pad #runLock{left:calc(var(--l) + var(--s) + 42px);bottom:calc(var(--b) + 136px)}
+.pad #look{right:var(--r);bottom:calc(var(--b) + 4px)}.pad #touch #tFire{width:78px;height:78px;right:calc(var(--r) + 146px);bottom:calc(var(--b) + 56px)}.pad #touch #tNade{width:54px;height:54px;right:calc(var(--r) + 39px);bottom:calc(var(--b) + 148px)}
+.pad #touch #tUse{right:auto;left:calc(var(--l) + var(--s) + 146px);bottom:calc(var(--b) + 96px)}
+#touch #bar{bottom:calc(max(6px,env(safe-area-inset-bottom)) + 26px)}#touch #bar button{width:58px;height:34px;min-height:0;font-size:12px}#bar b{font-size:13px}
 @media(orientation:landscape){.pad #touch #tPause,.pad #touch #tView,.pad #touch #tMark{width:54px;height:36px;min-height:0;top:12px;font-size:15px;--c:calc(max(12px,env(safe-area-inset-right)) + 155px)}.pad #touch #tPause{right:var(--c)}.pad #touch #tView{right:calc(var(--c) + 58px)}.pad #touch #tMark{right:calc(var(--c) + 116px)}}
 @media(max-height:520px) and (orientation:landscape){.pad #touch #tPause,.pad #touch #tView,.pad #touch #tMark{--c:calc(max(12px,env(safe-area-inset-right)) + 134px)}}
-@media(max-height:350px),(max-width:740px) and (orientation:landscape){.touching.pad #top{left:41%}.pad #touch #bar button{width:62px}.pad #touch #tPause,.pad #touch #tView,.pad #touch #tMark{width:48px;--c:calc(max(12px,env(safe-area-inset-right)) + 108px)}.pad #touch #tView{right:calc(var(--c) + 51px)}.pad #touch #tMark{right:calc(var(--c) + 102px)}
- .pad #look{width:116px;height:116px;bottom:calc(var(--b) + 14px)}.pad #look i{left:29px;top:29px}.pad #touch #tLoad,.pad #touch #tDuck,.pad #touch #tJump,.pad #touch #tAim{bottom:calc(var(--b) + 160px)}.pad #touch #tFire{width:68px;height:68px;right:calc(var(--r) + 186px);bottom:calc(var(--b) + 84px)}.pad #touch #tNade{right:calc(var(--r) + 240px);bottom:calc(var(--b) + 160px)}}
-@media(max-width:700px) and (orientation:portrait){.pad #look{right:16px}.pad #touch #tFire{right:var(--r);bottom:calc(var(--b) + 250px)}.pad #touch #tNade{right:calc(var(--r) + 90px);bottom:calc(var(--b) + 258px)}.pad #touch #tUse{left:calc(var(--l) + 84px);right:auto;margin:0;bottom:calc(var(--b) + 262px)}}
+@media(max-height:350px),(max-width:740px) and (orientation:landscape){.touching.pad #top{left:41%}.pad #touch #tPause,.pad #touch #tView,.pad #touch #tMark{width:48px;--c:calc(max(12px,env(safe-area-inset-right)) + 108px)}.pad #touch #tView{right:calc(var(--c) + 51px)}.pad #touch #tMark{right:calc(var(--c) + 102px)}
+ .pad #touch{--s:46px;--g:5px}.pad #touch #tFire2{width:52px;height:52px}.pad #look{width:116px;height:116px}.pad #look i{left:29px;top:29px}.pad #touch #tFire{width:68px;height:68px;right:calc(var(--r) + 126px)}.pad #touch #tNade{width:48px;height:48px;right:calc(var(--r) + 34px);bottom:calc(var(--b) + 130px)}.pad #touch #tUse{width:76px;left:calc(var(--l) + var(--s) + 140px)}}
+@media(max-width:700px) and (orientation:portrait){.pad #touch{--b:max(84px,calc(env(safe-area-inset-bottom) + 74px))}.pad #touch #tFire{right:var(--r);bottom:calc(var(--b) + 146px)}.pad #touch #tNade{right:calc(var(--r) + 90px);bottom:calc(var(--b) + 158px)}.pad #touch #tUse{left:calc(var(--l) + var(--s) + 12px);bottom:calc(var(--b) + 168px)}}
 /* The hint sits above the crosshair so that no button covers it */
 .touching.pad #prompt{top:34%}
-@media(max-width:700px) and (orientation:portrait){.pad #touch #tUse{left:var(--l);bottom:calc(var(--b) + 290px)}}
 @media(pointer:coarse){#pause .cols{margin:8px 0}#pause input[type=range]{height:28px}#resume{position:sticky;bottom:0}}
 @media(max-height:520px){.touching.pad #prompt{top:54px}}
+/* Moving the controls around */
+#arrange{margin-left:10px}#arranger{position:fixed;left:50%;top:27%;transform:translate(-50%,-50%);z-index:5;text-align:center;background:var(--teal);border-radius:6px;padding:8px 14px 12px}#arranger p{margin:0 0 8px;font-weight:600}#arranger button{font-size:20px;padding:6px 20px;margin:0 4px}
+.arranging #hud>:not(#touch):not(#radar):not(#top):not(#vitals){visibility:hidden}.arranging #stick,.arranging #look,.arranging #bar{pointer-events:auto;touch-action:none}.arranging #touch>:is(button,#stick,#look,#bar){outline:2px dashed var(--sand);outline-offset:3px}.arranging #touch>.moving{outline:3px solid var(--us)}.arranging #runLock{display:none}

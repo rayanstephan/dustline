@@ -7,8 +7,8 @@
 <meta name="viewport" content="viewport-fit=cover,width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;800&family=Barlow:wght@500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=7">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./map.js":"./map.js?v=7","./maps.js":"./maps.js?v=7","./sim.js":"./sim.js?v=7","./town.js":"./town.js?v=7","./guns.js":"./guns.js?v=7","./soldier.js":"./soldier.js?v=7","./fx.js":"./fx.js?v=7","./net.js":"./net.js?v=7"}}</script>
+<link rel="stylesheet" href="style.css?v=8">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./map.js":"./map.js?v=8","./maps.js":"./maps.js?v=8","./sim.js":"./sim.js?v=8","./town.js":"./town.js?v=8","./guns.js":"./guns.js?v=8","./soldier.js":"./soldier.js?v=8","./fx.js":"./fx.js?v=8","./net.js":"./net.js?v=8"}}</script>
 </head>
 <body>
 <canvas id="view" aria-label="Game view"></canvas>
@@ -85,18 +85,21 @@
       <label class="tick"><input id="help" type="checkbox"> Aim help</label>
       <label class="tick"><input id="auto" type="checkbox"> Auto fire when aiming at an enemy</label>
       <label class="tick" id="padRow"><input id="pad" type="checkbox"> Right thumb stick (off: swipe)</label>
+      <label class="tick"><input id="flip" type="checkbox"> Invert looking up and down</label>
       <label class="tick"><input id="sharp" type="checkbox"> High detail</label>
     </div>
     <dl id="keys"></dl>
   </div>
-  <button id="resume" class="go">Resume</button><button id="quit" class="plain">Leave match</button>
+  <button id="resume" class="go">Resume</button><button id="arrange">Move controls</button><button id="quit" class="plain">Leave match</button>
 </section>
+
+<div id="arranger" hidden><p>Drag any button or stick to where you want it</p><button id="arrangeDone" class="go">Done</button><button id="arrangeReset">Reset</button></div>
 
 <section id="board" class="sheet" hidden>
   <h2 id="boardTitle">Scores</h2><p id="boardText"></p>
   <div class="scroll"><table><thead><tr><th>Player</th><th>Kills</th><th>Deaths</th><th>Points</th></tr></thead><tbody id="rows"></tbody></table></div>
   <p id="waiting" hidden>Waiting for the host to go back to the room.</p><div id="after" hidden><button id="again" class="go">Play again</button><button id="home" class="plain">Main menu</button></div>
 </section>
-<script type="module" src="main.js?v=7"></script>
+<script type="module" src="main.js?v=8"></script>
 </body>
 </html>

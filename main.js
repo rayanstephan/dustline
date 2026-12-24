@@ -11,7 +11,7 @@ import { Room, SPLIT, cleanCode } from './net.js';
 
 const $ = id => document.getElementById(id), TOUCH = matchMedia('(pointer:coarse)').matches, V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const saved = (() => { try { return JSON.parse(localStorage.getItem('dustline') || '{}'); } catch { return {}; } })();
-const opt = { mode: 'bomb', style: 'tactical', level: 0, map: 'town', size: 5, twist: 'none', view: 'first', sens: 1, aimSens: 1, vol: .7, help: TOUCH, auto: TOUCH, pad: true, sharp: !TOUCH, name: '', side: 0, played: 0, won: 0, kills: 0, best: 0, ...saved };
+const opt = { mode: 'bomb', style: 'tactical', level: 0, map: 'town', size: 5, twist: 'none', view: 'first', sens: 1, aimSens: 1, vol: .7, help: TOUCH, auto: TOUCH, pad: true, flip: false, spots: {}, sharp: !TOUCH, name: '', side: 0, played: 0, won: 0, kills: 0, best: 0, ...saved };
 for (const [k, list, d] of [['mode', MODES, 'bomb'], ['style', STYLES, 'tactical'], ['map', MAPS, 'town'], ['twist', TWISTS, 'none']]) if (!list[opt[k]]) opt[k] = d; if (opt.size !== 8) opt.size = 5;
 const rules = () => ({ mode: opt.mode, level: opt.level, style: opt.style, map: opt.map, size: opt.size, twist: opt.twist });
 const save = () => { try { localStorage.setItem('dustline', JSON.stringify(opt)); } catch {} };
@@ -24,7 +24,7 @@ let mode = opt.mode, style = opt.style, town, fx, sim = null, me = null, arms = 
 let detail = 1, slowT = 0, slowN = 0;                          // drops the picture size a step at a time if frames take too long
 function pace(dt) { if (dt > .09) return; slowT += dt; if (++slowN < 45) return; const ms = slowT / slowN * 1000; slowT = slowN = 0; if (ms > 24 && detail > .55) { detail = Math.max(.55, detail - .15); resize(); } }
 function resize() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, opt.sharp ? 1.75 : 1.25) * detail); renderer.setSize(w, h, false); cam.aspect = gunCam.aspect = w / h; gunCam.updateProjectionMatrix(); if (fx) fx.mat.uniforms.scale.value = renderer.domElement.height; }
-addEventListener('resize', resize);
+addEventListener('resize', () => { resize(); placeControls(); });
 
 // The scenery for the current map. Only one is kept at a time.
 function scenery() {
@@ -50,13 +50,13 @@ modeButtons(); selects('m-', menuMap); choices('views', [['first', 'First person
 const KEYS = [['W A S D', 'Move'], ['Mouse', 'Look, fire, right button to aim'], ['Shift', 'Walk quietly, or sprint in Fast'], ['C', 'Crouch or slide'], ['Space', 'Jump'], ['1 2 3 4', 'Guns, pistol, knife (or wheel)'], ['R', 'Reload'], ['E', 'Swap weapon, plant, defuse'], ['G', 'Grenade'], ['V', 'First or third person'], ['X', 'Mark a spot, bots go there'], ['Tab', 'Scores']];
 for (const [k, d] of KEYS) { const a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = k; b.textContent = d; $('keys').append(a, b); } if (TOUCH) $('keys').hidden = true;
 const record = () => { $('record').textContent = opt.played ? `Your record: ${opt.won} wins in ${opt.played} matches, ${opt.kills} kills, best match ${opt.best}.` : ''; };
-for (const k of ['sens', 'aimSens', 'vol']) { $(k).value = opt[k]; $(k).oninput = () => { opt[k] = +$(k).value; Sound.vol = opt.vol; save(); }; } for (const k of ['help', 'auto', 'pad', 'sharp']) { $(k).checked = opt[k]; $(k).onchange = () => { opt[k] = $(k).checked; detail = 1; save(); resize(); document.body.classList.toggle('pad', opt.pad); }; } document.body.classList.toggle('pad', opt.pad); $('padRow').hidden = !TOUCH; Sound.vol = opt.vol;
+for (const k of ['sens', 'aimSens', 'vol']) { $(k).value = opt[k]; $(k).oninput = () => { opt[k] = +$(k).value; Sound.vol = opt.vol; save(); }; } for (const k of ['help', 'auto', 'pad', 'flip', 'sharp']) { $(k).checked = opt[k]; $(k).onchange = () => { opt[k] = $(k).checked; detail = 1; save(); resize(); document.body.classList.toggle('pad', opt.pad); placeControls(); }; } document.body.classList.toggle('pad', opt.pad); $('padRow').hidden = $('arrange').hidden = !TOUCH; Sound.vol = opt.vol;
 
 function lock() { if (TOUCH) return; try { const p = $('view').requestPointerLock?.(); p?.catch?.(() => {}); } catch {} }
 function start() { play(new Sim(rules()), 0); }
 const skin = e => sim.ffa ? (e === me ? 0 : 1) : e.hunter ? 2 : e.side;
 function play(game, id) {
-  Sound.start(); showSquad(false); baked = false; cam.clearViewOffset(); clearView(); scenery(); sim = game; me = sim.ents[id]; mode = sim.mode; style = sim.set.style; pings = []; input = me.input; yaw = me.yaw; pitch = 0; third = opt.view === 'third'; state = 'play'; watch = null;
+  arranged(false); placeControls();  Sound.start(); showSquad(false); baked = false; cam.clearViewOffset(); clearView(); scenery(); sim = game; me = sim.ents[id]; mode = sim.mode; style = sim.set.style; pings = []; input = me.input; yaw = me.yaw; pitch = 0; third = opt.view === 'third'; state = 'play'; watch = null;
   bodies = sim.ents.map(e => { const s = new Soldier(skin(e)); s.act.Idle.time = s.act.Run.time = Math.random(); scene.add(s.root); return s; }); arms = new ViewModel(skin(me)); arms.scene.environment = scene.environment;
   if (!opt.sharp) blobs = sim.ents.map(() => { const m = new THREE.Mesh(new THREE.CircleGeometry(.42, 18), new THREE.MeshBasicMaterial({ color: 0x3c220e, transparent: true, opacity: .4, depthWrite: false })); m.rotation.x = -Math.PI / 2; scene.add(m); return m; });
   bomb.visible = false; $('feed').replaceChildren(); $('banner').hidden = true; for (const p of ['menu', 'pause', 'board', 'lobby']) $(p).hidden = true; $('hud').hidden = false; $('touch').hidden = !TOUCH; $('ammo').hidden = TOUCH; dropStick(); dropLook(); if (TOUCH) wide(); lock(); handle();
@@ -70,6 +70,7 @@ $('play').onclick = () => screen('setup'); $('back').onclick = () => screen('hom
 let locked = false; document.addEventListener('pointerlockchange', () => { const now = !!document.pointerLockElement; if (locked && !now) pause(); locked = now; }); addEventListener('blur', () => { if (!TOUCH) pause(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
 function board(done) {
+  arranged(false);
   const free = sim.ffa || mode === 'outbreak', order = mode === 'gun' ? (a, b) => b.rung - a.rung || b.kills - a.kills : mode === 'royale' ? (a, b) => b.wins - a.wins || b.pts - a.pts : mode === 'outbreak' ? (a, b) => b.pts - a.pts : (a, b) => a.side - b.side || b.pts - a.pts, rows = [...sim.ents].sort(order);
   $('rows').replaceChildren(...rows.map(e => { const r = document.createElement('tr'); r.className = (free ? '' : e.side ? 'them' : 'us') + (e === me ? ' me' : ''); for (const v of [e.name, e.kills, e.deaths, e.pts]) { const d = document.createElement('td'); d.textContent = v; r.append(d); } return r; }));
   const first = mode === 'outbreak' ? sim.ents[sim.champ] : sim.ffa && sim.ents.find(e => e.team === sim.winner), win = first ? first === me : sim.winner === me.team, top = [...sim.ents].sort((a, b) => b.pts - a.pts)[0];
@@ -91,7 +92,7 @@ function mark() {                                              // point at a spo
 }
 const flip = () => { third = !third; opt.view = third ? 'third' : 'first'; save(); for (const c of $('views').children) c.setAttribute('aria-checked', c.id === `views-${opt.view}`); };
 const cycle = d => { let s = me.slot; for (let k = 0; k < 4; k++) { s = (s + d + 4) % 4; if (me.guns[s]) break; } input.slot = s; };
-const turn = (dx, dy, rate = .0021) => { const k = rate * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74; yaw -= dx * k; pitch = Math.max(-1.4, Math.min(1.4, pitch - dy * k)); look[0] += dx * k; look[1] += dy * k; };
+const turn = (dx, dy, rate = .0021) => { const k = rate * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74; if (opt.flip) dy = -dy; yaw -= dx * k; pitch = Math.max(-1.4, Math.min(1.4, pitch - dy * k)); look[0] += dx * k; look[1] += dy * k; };
 addEventListener('mousemove', e => { if (state === 'play' && !TOUCH && Math.abs(e.movementX) < 400) turn(e.movementX, e.movementY); });
 $('view').addEventListener('mousedown', e => { if (state !== 'play' || TOUCH) return; if (!document.pointerLockElement) lock(); if (e.button === 0) keys.add('fire'); if (e.button === 2) keys.add('aim'); });
 addEventListener('mouseup', e => { if (e.button === 0) keys.delete('fire'); if (e.button === 2) keys.delete('aim'); }); addEventListener('contextmenu', e => e.preventDefault());
@@ -105,12 +106,40 @@ const dropLook = () => { looker.id = null; looker.x = looker.y = looker.full = 0
 // Holding the look stick to one side keeps turning, faster the further it is pushed; near an enemy it slows down
 function lookStick(dt) {
   const l = Math.hypot(looker.x, looker.y); if (l < .2) { looker.full = 0; return; } const s = Math.min(1, (l - .2) / .75) ** 1.5; looker.full = l > .9 ? Math.min(1, looker.full + dt * 2) : 0;
-  const k = s * (1 + looker.full * .5) * (onFoe ? .55 : 1) * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74 * dt; yaw -= looker.x / l * k * 3; pitch = Math.max(-1.4, Math.min(1.4, pitch - looker.y / l * k * 1.7)); look[0] += looker.x / l * k * 2; look[1] += looker.y / l * k; swiped = performance.now();
+  const k = s * (1 + looker.full * .5) * (onFoe ? .55 : 1) * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74 * dt; const down = opt.flip ? -looker.y : looker.y; yaw -= looker.x / l * k * 3; pitch = Math.max(-1.4, Math.min(1.4, pitch - down / l * k * 1.7)); look[0] += looker.x / l * k * 2; look[1] += down / l * k; swiped = performance.now();
 }
 const stick = { id: null, x: 0, y: 0, cx: 0, cy: 0, lock: false }, tch = { fireL: false, fireR: false, use: false, jump: false, aim: false, duck: false }, drags = new Map(), REACH = 52;
 const dropStick = () => { stick.id = null; stick.x = stick.y = 0; stick.lock = false; $('stick').style.transform = $('stick').firstElementChild.style.transform = ''; $('stick').className = ''; $('runLock').hidden = true; };
 const toggle = (id, k, v) => { tch[k] = v; $(id).classList.toggle('on', v); };
 const upright = matchMedia('(orientation:portrait)');
+// Every control can be dragged to a new spot. Moves are kept as distances from the usual place, one set per screen
+// direction and stick setting, so buttons that are anchored to an edge stay anchored to it.
+const CONTROLS = ['stick', 'look', 'tFire', 'tFire2', 'tAim', 'tJump', 'tDuck', 'tLoad', 'tNade', 'tUse', 'tMark', 'tView', 'tPause', 'bar'], EDGE = 4;
+const spotKey = () => (upright.matches ? 'tall' : 'wide') + (opt.pad ? '' : '-swipe'), spots = () => opt.spots[spotKey()] || {};
+function placeControls() { if (!TOUCH) return; const all = spots(); for (const id of CONTROLS) { const q = all[id]; $(id).style.translate = q ? `${q[0]}px ${q[1]}px` : ''; } $('runLock').style.translate = $('stick').style.translate; }
+let arranging = null;
+function arrange() {
+  arranging = { hud: $('hud').hidden, touch: $('touch').hidden, was: new Map(), drag: null }; $('pause').hidden = true; $('hud').hidden = $('touch').hidden = false; document.body.classList.add('arranging'); dropStick(); dropLook();
+  for (const el of [...CONTROLS.map($), ...$('bar').children]) { arranging.was.set(el, el.hidden); el.hidden = false; } [...$('bar').children].forEach((b, i) => { if (!b.firstChild.textContent) b.firstChild.textContent = ['Gun', 'Gun 2', 'Pistol', 'Knife'][i]; }); $('arranger').hidden = false; placeControls();
+}
+function arranged(back = true) {
+  if (!arranging) return; for (const [el, h] of arranging.was) el.hidden = h; $('hud').hidden = arranging.hud; $('touch').hidden = arranging.touch; arranging = null; $('arranger').hidden = true; document.body.classList.remove('arranging'); if (back) $('pause').hidden = false;
+}
+$('arrange').onclick = arrange; $('arrangeDone').onclick = () => arranged(); $('arrangeReset').onclick = () => { delete opt.spots[spotKey()]; save(); placeControls(); };
+$('touch').addEventListener('pointerdown', e => {
+  if (!arranging || arranging.drag) return; const el = CONTROLS.map($).find(c => c.contains(e.target)); if (!el) return; e.preventDefault(); const q = el.getBoundingClientRect(), [x, y] = spots()[el.id] || [0, 0];
+  arranging.drag = { el, id: e.pointerId, x: e.clientX, y: e.clientY, from: [x, y], min: [EDGE - q.left, EDGE - q.top], max: [innerWidth - EDGE - q.right, innerHeight - EDGE - q.bottom] }; el.classList.add('moving');
+});
+addEventListener('pointermove', e => {
+  const d = arranging?.drag; if (!d || d.id !== e.pointerId) return; const fit = (v, i) => Math.round(d.from[i] + Math.max(d.min[i], Math.min(d.max[i], v))); (opt.spots[spotKey()] ||= {})[d.el.id] = [fit(e.clientX - d.x, 0), fit(e.clientY - d.y, 1)]; placeControls();
+});
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => { const d = arranging?.drag; if (!d || d.id !== e.pointerId) return; d.el.classList.remove('moving'); arranging.drag = null; save(); });
+// Which stick a touch belongs to: the nearer one once a stick has been moved, otherwise the side of the screen
+function thumb(e) {
+  const mid = id => { const q = $(id).getBoundingClientRect(); return [q.x + q.width / 2, q.y + q.height / 2]; }, all = spots(), [sx, sy] = mid('stick');
+  if (opt.pad && (all.stick || all.look)) { if (stick.id !== null) return 'look'; if (looker.id !== null) return 'stick'; const [lx, ly] = mid('look'); return Math.hypot(e.clientX - sx, e.clientY - sy) < Math.hypot(e.clientX - lx, e.clientY - ly) ? 'stick' : 'look'; }
+  const across = sx > innerWidth / 2 && all.stick ? innerWidth - e.clientX : e.clientX; return across < innerWidth * .42 ? 'stick' : opt.pad && across > innerWidth * .5 ? 'look' : '';
+}
 function wide() { const el = document.documentElement; try { el.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); } catch {} if (upright.matches) feed([['Turn your phone sideways for the best controls']]); }
 if (TOUCH) {
   document.body.classList.add('touching');
@@ -135,12 +164,12 @@ if (TOUCH) {
   const grab = e => drags.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, v: -1 });
   addEventListener('pointerdown', e => {
     if (state !== 'play' || e.target.closest('button,.sheet')) return;
-    if (e.clientX < innerWidth * .42 && stick.id === null) { const el = $('stick'); el.style.transform = ''; const q = el.getBoundingClientRect(); stick.id = e.pointerId; stick.cx = Math.max(62, e.clientX); stick.cy = Math.min(innerHeight - 62, e.clientY); el.style.transform = `translate(${stick.cx - q.x - q.width / 2}px,${stick.cy - q.y - q.height / 2}px)`; moveStick(e); }
-    else if (opt.pad && looker.id === null && e.clientX > innerWidth * .5) { const el = $('look'); el.style.transform = ''; const q = el.getBoundingClientRect(); looker.id = e.pointerId; looker.cx = looker.px = e.clientX; looker.cy = looker.py = e.clientY; looker.x = looker.y = 0; el.className = 'held'; el.style.transform = `translate(${e.clientX - q.x - q.width / 2}px,${e.clientY - q.y - q.height / 2}px)`; } else grab(e);
+    const side = thumb(e); if (side === 'stick' && stick.id === null) { const el = $('stick'); el.style.transform = ''; const q = el.getBoundingClientRect(); stick.id = e.pointerId; stick.cx = Math.max(62, e.clientX); stick.cy = Math.min(innerHeight - 62, e.clientY); el.style.transform = `translate(${stick.cx - q.x - q.width / 2}px,${stick.cy - q.y - q.height / 2}px)`; moveStick(e); }
+    else if (side === 'look' && looker.id === null) { const el = $('look'); el.style.transform = ''; const q = el.getBoundingClientRect(); looker.id = e.pointerId; looker.cx = looker.px = e.clientX; looker.cy = looker.py = e.clientY; looker.x = looker.y = 0; el.className = 'held'; el.style.transform = `translate(${e.clientX - q.x - q.width / 2}px,${e.clientY - q.y - q.height / 2}px)`; } else grab(e);
   });
   addEventListener('pointermove', e => { if (state !== 'play') return; if (e.pointerId === stick.id) return moveStick(e); if (e.pointerId === looker.id) return moveLook(e); const d = drags.get(e.pointerId); if (d) swipe(e, d); });
   const up = e => { drags.delete(e.pointerId); if (e.pointerId === looker.id) return dropLook(); if (e.pointerId !== stick.id) return; if (stick.lock) { stick.id = null; stick.x = 0; stick.y = -1; $('stick').style.transform = ''; $('stick').className = 'run'; } else dropStick(); };
-  addEventListener('pointerup', up); addEventListener('pointercancel', up); for (const n of ['touchmove', 'gesturestart', 'dblclick']) document.addEventListener(n, e => { if (state === 'play') e.preventDefault(); }, { passive: false });
+  addEventListener('pointerup', up); addEventListener('pointercancel', up); for (const n of ['touchmove', 'gesturestart', 'dblclick']) document.addEventListener(n, e => { if (state === 'play' || arranging) e.preventDefault(); }, { passive: false });
   const press = (id, fn) => $(id).addEventListener('pointerdown', e => { if (state === 'play') { grab(e); fn(); } }), hold = (id, k) => { press(id, () => toggle(id, k, true)); for (const n of ['pointerup', 'pointercancel']) $(id).addEventListener(n, () => toggle(id, k, false)); };
   hold('tFire', 'fireR'); hold('tFire2', 'fireL'); hold('tJump', 'jump'); hold('tUse', 'use'); press('tAim', () => toggle('tAim', 'aim', !tch.aim)); press('tDuck', () => toggle('tDuck', 'duck', !tch.duck)); press('tLoad', () => { input.reload = true; }); press('tNade', () => { input.nade = true; }); press('tView', flip); press('tMark', mark); $('tPause').onclick = pause;
   for (let i = 0; i < 4; i++) { const b = document.createElement('button'), n = document.createElement('span'), a = document.createElement('b'); b.append(n, a); b.addEventListener('pointerdown', e => { if (state === 'play') { e.stopPropagation(); input.slot = i; } }); $('bar').append(b); }
@@ -316,6 +345,7 @@ function loop(now) { requestAnimationFrame(loop); const dt = Math.min(.1, (now -
 const say = t => { $('roomNote').textContent = t; };
 selects('r-', () => { note(); room?.setup(rules()); });
 function lobby() {
+  arranged(false);
   if (sim) { state = 'menu'; clearView(); baked = false; showSquad(true); sim = null; me = null; $('hud').hidden = true; } state = 'lobby'; if (document.pointerLockElement) document.exitPointerLock(); for (const p of ['menu', 'pause', 'board']) $(p).hidden = true; $('lobby').hidden = false;
   const on = !!room?.ready; $('door').hidden = on; $('inside').hidden = !on; if (!on) { $('nick').value = opt.name; return; }
   $('code').textContent = room.code; for (const k of Object.keys(LISTS)) { $('r-' + k).value = room.set[k]; $('r-' + k).disabled = !room.hosting; } $('rModeRow').hidden = SHOWN.length < 2; $('rNote').textContent = MODES[room.set.mode].about; $('begin').hidden = !room.hosting; const sides = SPLIT.has(room.set.mode); $('sideRow').hidden = !sides; for (const k of [0, 1]) $('side' + k).setAttribute('aria-checked', room.mySide === k);
