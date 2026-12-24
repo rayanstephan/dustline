@@ -106,9 +106,14 @@ if (TOUCH) {
     const dx = e.clientX - stick.cx, dy = e.clientY - stick.cy, l = Math.hypot(dx, dy) || 1, k = Math.min(l, REACH) / l, power = l < 8 ? 0 : Math.min(1, l / (REACH * .8)); stick.x = dx / l * power; stick.y = dy / l * power;
     stick.lock = dy < -REACH * 1.75 && Math.abs(dx) < -dy * .6; $('stick').firstElementChild.style.transform = `translate(${dx * k}px,${dy * k}px)`; $('stick').className = stick.lock ? 'held run' : 'held'; $('runLock').hidden = false; $('runLock').classList.toggle('on', stick.lock);
   };
-  // Slow swipes stay precise; quick swipes turn up to twice as far, so a flick is enough to face behind you.
-  const swipe = (e, d) => { const dx = e.clientX - d.x, dy = e.clientY - d.y, dt = Math.max(4, e.timeStamp - d.t), v = Math.hypot(dx, dy) / dt; d.v += (v - d.v) * .5; const gain = input.ads ? 1 : 1 + Math.min(1, Math.max(0, d.v - .25) * .9); turn(dx * gain, dy * .72 * gain, .0068); swiped = performance.now(); d.x = e.clientX; d.y = e.clientY; d.t = e.timeStamp; };
-  const grab = e => drags.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, v: 0 });
+  // Slow swipes stay precise and quick ones turn much further, so one normal thumb swipe faces the other way.
+  // Speed is averaged over time, not per event, because a busy phone sends only a few events per swipe.
+  // Upright phones have little room to swipe, so the same distance counts for more there.
+  const swipe = (e, d) => {
+    const room = Math.max(1, Math.min(1.6, 480 / (innerWidth * .58))), dx = (e.clientX - d.x) * room, dy = (e.clientY - d.y) * room, dt = Math.max(4, e.timeStamp - d.t), v = Math.hypot(dx, dy) / dt; d.v = d.v < 0 ? v : d.v + (v - d.v) * (1 - Math.exp(-dt / 25));
+    const extra = Math.min(1.7, Math.max(0, d.v - .15) * 2.4), gain = 1 + extra * (input.ads ? .4 : 1); turn(dx * gain, dy * .6 * gain, .0085); swiped = performance.now(); d.x = e.clientX; d.y = e.clientY; d.t = e.timeStamp;
+  };
+  const grab = e => drags.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, v: -1 });
   addEventListener('pointerdown', e => {
     if (state !== 'play' || e.target.closest('button,.sheet')) return;
     if (e.clientX < innerWidth * .42 && stick.id === null) { const el = $('stick'); el.style.transform = ''; const q = el.getBoundingClientRect(); stick.id = e.pointerId; stick.cx = Math.max(62, e.clientX); stick.cy = Math.min(innerHeight - 62, e.clientY); el.style.transform = `translate(${stick.cx - q.x - q.width / 2}px,${stick.cy - q.y - q.height / 2}px)`; moveStick(e); } else grab(e);
