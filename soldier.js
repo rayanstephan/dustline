@@ -19,7 +19,7 @@ export async function loadSoldier() {
     for (let i = 0; i < p.length; i += 4) { const r = p[i], gr = p[i + 1], b = p[i + 2]; if (r > 80 && gr < r * .35) { p[i] = stripe[0] * r / 140; p[i + 1] = stripe[1] * r / 140; p[i + 2] = stripe[2] * r / 140; } else if (r > 90 && r > b * 1.25) { const l = (r * .5 + gr * .35 + b * .15) / 185; p[i] = plate[0] * l; p[i + 1] = plate[1] * l; p[i + 2] = plate[2] * l; } }
     g.putImageData(d, 0, 0); const t = new THREE.CanvasTexture(c); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return new THREE.MeshStandardMaterial({ map: t, normalMap: nor, roughness: .78, metalness: .08 });
   };
-  skins = [paint([176, 146, 104], [214, 120, 30]), paint([70, 84, 98], [60, 150, 215])];
+  skins = [paint([176, 146, 104], [214, 120, 30]), paint([70, 84, 98], [60, 150, 215]), paint([92, 30, 26], [255, 96, 20])];
   const visor = new THREE.MeshStandardMaterial({ color: 0x8a5a28, roughness: .16, metalness: 1, envMapIntensity: 1.6 });
   base.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = o.receiveShadow = true; if (/visor/i.test(o.name)) { o.material = visor; o.userData.visor = true; } } });
   // Arms only, for the first person view
@@ -51,7 +51,8 @@ export class Soldier {
     for (const [b, q, k, s] of this.fingers) b.quaternion.copy(q).multiply(q1.setFromAxisAngle(v1.set(0, 0, s === 'Left' ? 1 : -1), k === 1 ? .8 : 1.05));
     if (armsOnly) { this.mixer.update(0); } this.root.traverse(o => { o.userData.soldier = this; });
   }
-  hold(id) { if (this.gunId === id) return; if (this.gun) this.gun.visible = false; this.gunId = id; const g = this.guns[id] ||= makeGun(id); if (!g.parent) this.root.add(g); g.visible = true; this.gun = g; }
+  wear(k, size = 1) { if (this.skin !== k) { this.skin = k; this.fig.traverse(o => { if (o.isSkinnedMesh && !o.userData.visor) o.material = skins[k]; }); } if (this.root.scale.x !== size) this.root.scale.setScalar(size); }
+  hold(id, gold) { const key = id + (gold ? '*' : ''); if (this.gunId === key) return; if (this.gun) this.gun.visible = false; this.gunId = key; const g = this.guns[key] ||= makeGun(id, gold); if (!g.parent) this.root.add(g); g.visible = true; this.gun = g; }
   // Put both hands on the gun, whose world transform is already set
   grab(right, fwd, up, support = 1) {
     const b = this.b, info = this.gun.userData, g = this.gun; g.updateMatrixWorld(true);
@@ -103,7 +104,7 @@ export class Soldier {
 export class ViewModel {
   constructor(skin) { this.scene = new THREE.Scene(); this.s = new Soldier(skin, true); this.scene.add(this.s.root); this.s.root.updateMatrixWorld(true); this.t = 0; this.kick = 0; this.sway = [0, 0]; this.ads = 0; this.draw = 0; this.re = 0; const l = new THREE.DirectionalLight(0xffe2b4, 2.6); l.position.set(1.5, 3, 1); this.light = l; this.scene.add(l, new THREE.HemisphereLight(0xcfe0f5, 0xa07c50, .7)); this.flash = new THREE.PointLight(0xffb45a, 0, 3); this.scene.add(this.flash); }
   update(e, dt, look, zoomed) {
-    const s = this.s, id = e.guns[e.slot].id; if (id !== s.gunId) { s.hold(id); this.draw = 1; } const g = s.gun, info = g.userData, speed = e.ground ? Math.hypot(e.vx, e.vz) : 0; this.t += dt * (2 + speed * 1.75);
+    const s = this.s, w = e.guns[e.slot], was = s.gunId; s.hold(w.id, w.gold); if (was !== s.gunId) this.draw = 1; const g = s.gun, info = g.userData, speed = e.ground ? Math.hypot(e.vx, e.vz) : 0; this.t += dt * (2 + speed * 1.75);
     this.kick *= Math.exp(-dt * 13); this.draw = Math.max(0, this.draw - dt * 3.4); this.ads += ((zoomed ? 1 : 0) - this.ads) * Math.min(1, dt * 13); this.re += ((e.reload > 0 ? 1 : 0) - this.re) * Math.min(1, dt * 9); this.flash.intensity *= Math.exp(-dt * 40); this.sprint = (this.sprint || 0) + ((e.sprint ? 1 : 0) - (this.sprint || 0)) * Math.min(1, dt * 9);
     for (const i of [0, 1]) this.sway[i] += (Math.max(-.05, Math.min(.05, look[i])) - this.sway[i]) * Math.min(1, dt * 9); const amp = Math.min(1, speed / 5) * (1 - this.ads * .85), [hx, hy, hz] = info.hold, a = this.ads, stab = this.stab > 0 ? Math.sin((this.stab -= dt) / .3 * Math.PI) : 0;
     g.position.set(hx * (1 - a) + Math.sin(this.t) * .012 * amp - this.sway[0] * .5 - stab * .12, hy * (1 - a) - info.sight * a + Math.abs(Math.cos(this.t)) * -.012 * amp + this.sway[1] * .4 - this.draw * .28 - this.re * .07 + Math.sin(this.t * .25) * .0015, hz + a * (info.small ? .04 : -.06) + this.kick * .055 - stab * .22);

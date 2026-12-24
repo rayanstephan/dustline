@@ -1,58 +1,74 @@
 // Ties it together: menus, input, camera, HUD and drawing. The rules live in sim.js.
 import * as THREE from 'three';
 import * as M from './map.js';
-import { Sim, GUNS, MODES, STYLES, LADDER, eyeHeight, blankInput } from './sim.js';
+import { MAPS } from './maps.js';
+import { Sim, GUNS, MODES, STYLES, TWISTS, LADDER, eyeHeight, blankInput } from './sim.js';
 import { buildTown } from './town.js';
 import { makeLoot, makeNade, makeBomb } from './guns.js';
 import { loadSoldier, Soldier, ViewModel } from './soldier.js';
-import { Effects, Sound } from './fx.js';
-import { Room, cleanCode } from './net.js';
+import { Effects, Sound, curtain } from './fx.js';
+import { Room, SPLIT, cleanCode } from './net.js';
 
 const $ = id => document.getElementById(id), TOUCH = matchMedia('(pointer:coarse)').matches, V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const saved = (() => { try { return JSON.parse(localStorage.getItem('dustline') || '{}'); } catch { return {}; } })();
-const opt = { mode: 'bomb', style: 'tactical', level: 0, view: 'first', sens: 1, aimSens: 1, vol: .7, help: TOUCH, sharp: !TOUCH, name: '', side: 0, played: 0, won: 0, kills: 0, best: 0, ...saved };
+const opt = { mode: 'bomb', style: 'tactical', level: 0, map: 'town', size: 5, twist: 'none', view: 'first', sens: 1, aimSens: 1, vol: .7, help: TOUCH, sharp: !TOUCH, name: '', side: 0, played: 0, won: 0, kills: 0, best: 0, ...saved };
+for (const [k, list, d] of [['mode', MODES, 'bomb'], ['style', STYLES, 'tactical'], ['map', MAPS, 'town'], ['twist', TWISTS, 'none']]) if (!list[opt[k]]) opt[k] = d; if (opt.size !== 8) opt.size = 5;
+const rules = () => ({ mode: opt.mode, level: opt.level, style: opt.style, map: opt.map, size: opt.size, twist: opt.twist });
 const save = () => { try { localStorage.setItem('dustline', JSON.stringify(opt)); } catch {} };
 
 const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .62; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.autoClear = false;
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(74, 1, .06, 1200), gunCam = new THREE.PerspectiveCamera(56, 1, .01, 10);
-let mode = opt.mode, style = opt.style, town, fx, sim = null, me = null, arms = null, bodies = [], blobs = [], lootView = new Map(), nadeView = new Map(), bomb, state = 'loading', input = blankInput(), yaw = 0, pitch = 0, third = false, fov = 74, shake = 0, room = null, watch = null, clock = performance.now(), menuT = 0, look = [0, 0];
+let mode = opt.mode, style = opt.style, town, fx, sim = null, me = null, arms = null, bodies = [], blobs = [], lootView = new Map(), nadeView = new Map(), bomb, state = 'loading', input = blankInput(), yaw = 0, pitch = 0, third = false, fov = 74, shake = 0, room = null, watch = null, clock = performance.now(), menuT = 0, look = [0, 0], thick = 0, pings = [], lastPing = 0;
 
 let detail = 1, slowT = 0, slowN = 0;                          // drops the picture size a step at a time if frames take too long
 function pace(dt) { if (dt > .09) return; slowT += dt; if (++slowN < 45) return; const ms = slowT / slowN * 1000; slowT = slowN = 0; if (ms > 24 && detail > .55) { detail = Math.max(.55, detail - .15); resize(); } }
 function resize() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, opt.sharp ? 1.75 : 1.25) * detail); renderer.setSize(w, h, false); cam.aspect = gunCam.aspect = w / h; gunCam.updateProjectionMatrix(); if (fx) fx.mat.uniforms.scale.value = renderer.domElement.height; }
 addEventListener('resize', resize);
 
+// The scenery for the current map. Only one is kept at a time.
+function scenery() {
+  if (town?.map === M.MAP) return; town?.dispose(); town = buildTown(scene, renderer, !opt.sharp); baked = false; thick = 0; drawRadar();
+}
+
 // ---------- menus ----------
 function choices(el, list, key, after) {
   $(el).replaceChildren(...list.map(([v, name, about]) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.id = `${el}-${v}`; if (about) { const s = document.createElement('strong'), t = document.createElement('span'); s.textContent = name; t.textContent = about; b.append(s, t); } else b.textContent = name; b.setAttribute('aria-checked', opt[key] === v); b.onclick = () => { opt[key] = v; save(); for (const c of $(el).children) c.setAttribute('aria-checked', c === b); after?.(); }; return b; }));
 }
-const note = () => { $('note').textContent = TOUCH ? { tactical: 'A few hits kill, so aim first.', fast: 'Sprint, slide and heal up. Crouch while sprinting to slide.', shields: 'Longer fights. Shields soak every hit first.' }[opt.style] : STYLES[opt.style].about; };
-choices('modes', Object.entries(MODES).map(([k, m]) => [k, m.name, m.about]), 'mode'); choices('styles', Object.entries(STYLES).map(([k, s]) => [k, s.name]), 'style', note); choices('levels', [[0, 'Easy'], [1, 'Normal'], [2, 'Hard']], 'level'); choices('views', [['first', 'First person'], ['third', 'Third person']], 'view', () => { third = opt.view === 'third'; }); note();
-const KEYS = [['W A S D', 'Move'], ['Mouse', 'Look, fire, right button to aim'], ['Shift', 'Walk quietly, or sprint in Fast'], ['C', 'Crouch or slide'], ['Space', 'Jump'], ['1 2 3 4', 'Guns, pistol, knife (or wheel)'], ['R', 'Reload'], ['E', 'Swap weapon, plant, defuse'], ['G', 'Grenade'], ['V', 'First or third person'], ['Tab', 'Scores']];
+const words = { mode: MODES, style: STYLES, map: MAPS, twist: TWISTS }, named = o => Object.entries(o).map(([k, v]) => [k, v.name]);
+const LISTS = { mode: named(MODES), map: named(MAPS), size: [[5, '5 against 5'], [8, '8 against 8']], style: named(STYLES), level: [[0, 'Easy'], [1, 'Normal'], [2, 'Hard']], twist: named(TWISTS) };
+const note = () => { $('note').textContent = MODES[opt.mode].about; $('note2').textContent = `${MAPS[opt.map].name}: ${MAPS[opt.map].about}`; };
+const menuMap = () => { note(); if (state !== 'menu' || M.MAP === MAPS[opt.map]) return; $('play').disabled = true; $('play').textContent = 'Loading map'; setTimeout(() => { if (state === 'menu') { M.loadMap(opt.map); scenery(); } $('play').disabled = false; $('play').textContent = 'Play'; }, 40); };
+// The same settings appear in the menu and in a room, and both change the same options
+function selects(prefix, after) { for (const [key, list] of Object.entries(LISTS)) { const el = $(prefix + key); if (!el) continue; el.replaceChildren(...list.map(([v, n]) => { const o = document.createElement('option'); o.value = v; o.textContent = n; return o; })); el.value = opt[key]; el.onchange = () => { opt[key] = typeof opt[key] === 'number' ? +el.value : el.value; save(); after(); }; } }
+const modeButtons = () => choices('modes', LISTS.mode, 'mode', note);
+modeButtons(); selects('m-', menuMap); choices('views', [['first', 'First person'], ['third', 'Third person']], 'view', () => { third = opt.view === 'third'; }); note();
+const KEYS = [['W A S D', 'Move'], ['Mouse', 'Look, fire, right button to aim'], ['Shift', 'Walk quietly, or sprint in Fast'], ['C', 'Crouch or slide'], ['Space', 'Jump'], ['1 2 3 4', 'Guns, pistol, knife (or wheel)'], ['R', 'Reload'], ['E', 'Swap weapon, plant, defuse'], ['G', 'Grenade'], ['V', 'First or third person'], ['X', 'Mark a spot, bots go there'], ['Tab', 'Scores']];
 for (const [k, d] of KEYS) { const a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = k; b.textContent = d; $('keys').append(a, b); } if (TOUCH) $('keys').hidden = true;
 const record = () => { $('record').textContent = opt.played ? `Your record: ${opt.won} wins in ${opt.played} matches, ${opt.kills} kills, best match ${opt.best}.` : ''; };
 for (const k of ['sens', 'aimSens', 'vol']) { $(k).value = opt[k]; $(k).oninput = () => { opt[k] = +$(k).value; Sound.vol = opt.vol; save(); }; } for (const k of ['help', 'sharp']) { $(k).checked = opt[k]; $(k).onchange = () => { opt[k] = $(k).checked; detail = 1; save(); resize(); }; } Sound.vol = opt.vol;
 
 function lock() { if (TOUCH) return; try { const p = $('view').requestPointerLock?.(); p?.catch?.(() => {}); } catch {} }
-function start() { play(new Sim(opt.mode, opt.level, [{ name: 'You' }], opt.style), 0, opt.style); }
-function play(game, id, styleKey) {
-  Sound.start(); clearView(); sim = game; me = sim.ents[id]; mode = sim.mode; style = styleKey; input = me.input; yaw = me.yaw; pitch = 0; third = opt.view === 'third'; state = 'play'; watch = null;
-  bodies = sim.ents.map(e => { const s = new Soldier(mode === 'gun' ? (e === me ? 0 : 1) : e.side); s.act.Idle.time = s.act.Run.time = Math.random(); scene.add(s.root); return s; }); arms = new ViewModel(mode === 'gun' ? 0 : me.side); arms.scene.environment = scene.environment;
+function start() { play(new Sim(rules()), 0); }
+const skin = e => sim.ffa ? (e === me ? 0 : 1) : e.hunter ? 2 : e.side;
+function play(game, id) {
+  Sound.start(); clearView(); scenery(); sim = game; me = sim.ents[id]; mode = sim.mode; style = sim.set.style; pings = []; input = me.input; yaw = me.yaw; pitch = 0; third = opt.view === 'third'; state = 'play'; watch = null;
+  bodies = sim.ents.map(e => { const s = new Soldier(skin(e)); s.act.Idle.time = s.act.Run.time = Math.random(); scene.add(s.root); return s; }); arms = new ViewModel(skin(me)); arms.scene.environment = scene.environment;
   if (!opt.sharp) blobs = sim.ents.map(() => { const m = new THREE.Mesh(new THREE.CircleGeometry(.42, 18), new THREE.MeshBasicMaterial({ color: 0x3c220e, transparent: true, opacity: .4, depthWrite: false })); m.rotation.x = -Math.PI / 2; scene.add(m); return m; });
-  bomb.visible = false; $('feed').replaceChildren(); for (const p of ['menu', 'pause', 'board', 'lobby']) $(p).hidden = true; $('hud').hidden = false; $('touch').hidden = !TOUCH; $('ammo').hidden = TOUCH; dropStick(); if (TOUCH) wide(); lock(); handle();
+  bomb.visible = false; $('feed').replaceChildren(); $('banner').hidden = true; for (const p of ['menu', 'pause', 'board', 'lobby']) $(p).hidden = true; $('hud').hidden = false; $('touch').hidden = !TOUCH; $('ammo').hidden = TOUCH; dropStick(); if (TOUCH) wide(); lock(); handle();
 }
-function clearView() { for (const s of bodies) { scene.remove(s.root); s.mixer.stopAllAction(); } for (const m of blobs) scene.remove(m); for (const m of [...lootView.values(), ...nadeView.values()]) scene.remove(m); bodies = []; blobs = []; lootView.clear(); nadeView.clear(); fx.clear(); bomb.visible = false; }
-function toMenu() { room?.close(); room = null; state = 'menu'; clearView(); sim = null; me = null; $('hud').hidden = true; for (const p of ['pause', 'board', 'lobby']) $(p).hidden = true; $('menu').hidden = false; record(); if (document.pointerLockElement) document.exitPointerLock(); }
+function clearView() { for (const s of bodies) { scene.remove(s.root); s.mixer.stopAllAction(); } for (const m of blobs) scene.remove(m); for (const m of [...lootView.values(), ...nadeView.values()]) scene.remove(m); bodies = []; blobs = []; lootView.clear(); nadeView.clear(); fx.clear(); bomb.visible = wall.visible = zoneMark.visible = false; Sound.wind(0); $('mark').hidden = $('sky').hidden = true; }
+function toMenu() { room?.close(); room = null; state = 'menu'; modeButtons(); selects('m-', menuMap); clearView(); sim = null; me = null; $('hud').hidden = true; for (const p of ['pause', 'board', 'lobby']) $(p).hidden = true; $('menu').hidden = false; record(); menuMap(); if (document.pointerLockElement) document.exitPointerLock(); }
 function pause() { if (state !== 'play') return; state = 'pause'; $('board').hidden = true; $('pause').hidden = false; Object.assign(input, { fire: false, mx: 0, mz: 0, ads: false }); keys.clear(); if (TOUCH) { dropStick(); drags.clear(); for (const k of ['fireL', 'fireR', 'use', 'jump']) tch[k] = false; for (const q of ['tFire', 'tFire2', 'tUse', 'tJump']) $(q).classList.remove('on'); } if (document.pointerLockElement) document.exitPointerLock(); }
 function resume() { $('pause').hidden = true; state = 'play'; Sound.start(); lock(); }
 $('play').onclick = start; $('again').onclick = () => room ? room.toLobby() : start(); $('resume').onclick = resume; $('quit').onclick = $('home').onclick = toMenu;
 let locked = false; document.addEventListener('pointerlockchange', () => { const now = !!document.pointerLockElement; if (locked && !now) pause(); locked = now; }); addEventListener('blur', () => { if (!TOUCH) pause(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
 function board(done) {
-  const rows = [...sim.ents].sort((a, b) => mode === 'gun' ? b.rung - a.rung || b.kills - a.kills : a.side - b.side || b.kills - a.kills);
-  $('rows').replaceChildren(...rows.map(e => { const r = document.createElement('tr'); r.className = (mode === 'gun' ? '' : e.side ? 'them' : 'us') + (e === me ? ' me' : ''); for (const v of [e.name, e.kills, e.deaths]) { const d = document.createElement('td'); d.textContent = v; r.append(d); } return r; }));
-  const win = sim.winner === me.team; $('boardTitle').textContent = done ? win ? 'You win' : 'You lose' : 'Scores'; $('boardText').textContent = `${MODES[mode].name}${mode === 'coop' ? `, wave ${sim.wave} of 8` : mode === 'gun' ? '' : `, ${sim.score[0]} to ${sim.score[1]}`}`; $('after').hidden = !done; $('again').hidden = !!room && !room.hosting; $('again').textContent = room ? 'Back to room' : 'Play again'; $('waiting').hidden = !room || room.hosting; $('home').textContent = room ? 'Leave room' : 'Main menu'; $('board').hidden = false;
+  const free = sim.ffa || mode === 'outbreak', order = mode === 'gun' ? (a, b) => b.rung - a.rung || b.kills - a.kills : mode === 'royale' ? (a, b) => b.wins - a.wins || b.pts - a.pts : mode === 'outbreak' ? (a, b) => b.pts - a.pts : (a, b) => a.side - b.side || b.pts - a.pts, rows = [...sim.ents].sort(order);
+  $('rows').replaceChildren(...rows.map(e => { const r = document.createElement('tr'); r.className = (free ? '' : e.side ? 'them' : 'us') + (e === me ? ' me' : ''); for (const v of [e.name, e.kills, e.deaths, e.pts]) { const d = document.createElement('td'); d.textContent = v; r.append(d); } return r; }));
+  const first = mode === 'outbreak' ? sim.ents[sim.champ] : sim.ffa && sim.ents.find(e => e.team === sim.winner), win = first ? first === me : sim.winner === me.team, top = [...sim.ents].sort((a, b) => b.pts - a.pts)[0];
+  $('boardTitle').textContent = done ? win ? 'You win' : first ? `${first.name} wins` : 'You lose' : 'Scores'; $('boardText').textContent = `${MODES[mode].name}, ${sim.map.name}${mode === 'coop' ? `, wave ${sim.wave} of 8` : free ? '' : `, ${sim.score[0]} to ${sim.score[1]}`}${done && !free ? `. Most points: ${top.name}, ${top.pts}` : ''}`; $('after').hidden = !done; $('again').hidden = !!room && !room.hosting; $('again').textContent = room ? 'Back to room' : 'Play again'; $('waiting').hidden = !room || room.hosting; $('home').textContent = room ? 'Leave room' : 'Main menu'; $('board').hidden = false;
   if (done) { state = 'over'; opt.played++; if (win) opt.won++; opt.kills += me.kills; opt.best = Math.max(opt.best, me.kills); save(); if (document.pointerLockElement) document.exitPointerLock(); }
 }
 
@@ -61,9 +77,13 @@ const keys = new Set();
 addEventListener('keydown', e => {
   if (state === 'pause' && e.code === 'Escape') return resume(); if (state !== 'play') return; if (e.code === 'Escape') return pause();
   if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault(); if (e.repeat) return; keys.add(e.code);
-  if (e.code === 'Tab') board(false); if (e.code === 'KeyR') input.reload = true; if (e.code === 'KeyG') input.nade = true; if (e.code === 'KeyV') flip(); if (/^Digit[1-4]$/.test(e.code)) input.slot = +e.code[5] - 1; if (e.code === 'KeyQ') cycle(1);
+  if (e.code === 'Tab') board(false); if (e.code === 'KeyR') input.reload = true; if (e.code === 'KeyG') input.nade = true; if (e.code === 'KeyV') flip(); if (e.code === 'KeyX') mark(); if (/^Digit[1-4]$/.test(e.code)) input.slot = +e.code[5] - 1; if (e.code === 'KeyQ') cycle(1);
 });
 addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'Tab' && state === 'play') $('board').hidden = true; });
+function mark() {                                              // point at a spot for the team
+  if (!me.alive || performance.now() - lastPing < 900) return; lastPing = performance.now(); const f = V(0, 0, -1).applyEuler(cam.rotation), c = cam.position, h = M.trace(c.x, c.y, c.z, f.x, f.y, f.z, 110), d = h ? h.d - .3 : 60;
+  sim.ping(me, Math.max(2.5, Math.min(81.5, c.x + f.x * d)), Math.max(0, c.y + f.y * d), Math.max(2.5, Math.min(61.5, c.z + f.z * d)));
+}
 const flip = () => { third = !third; opt.view = third ? 'third' : 'first'; save(); for (const c of $('views').children) c.setAttribute('aria-checked', c.id === `views-${opt.view}`); };
 const cycle = d => { let s = me.slot; for (let k = 0; k < 4; k++) { s = (s + d + 4) % 4; if (me.guns[s]) break; } input.slot = s; };
 const turn = (dx, dy, rate = .0021) => { const k = rate * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74; yaw -= dx * k; pitch = Math.max(-1.4, Math.min(1.4, pitch - dy * k)); look[0] += dx * k; look[1] += dy * k; };
@@ -97,7 +117,7 @@ if (TOUCH) {
   const up = e => { drags.delete(e.pointerId); if (e.pointerId !== stick.id) return; if (stick.lock) { stick.id = null; stick.x = 0; stick.y = -1; $('stick').style.transform = ''; $('stick').className = 'run'; } else dropStick(); };
   addEventListener('pointerup', up); addEventListener('pointercancel', up); for (const n of ['touchmove', 'gesturestart', 'dblclick']) document.addEventListener(n, e => { if (state === 'play') e.preventDefault(); }, { passive: false });
   const press = (id, fn) => $(id).addEventListener('pointerdown', e => { if (state === 'play') { grab(e); fn(); } }), hold = (id, k) => { press(id, () => toggle(id, k, true)); for (const n of ['pointerup', 'pointercancel']) $(id).addEventListener(n, () => toggle(id, k, false)); };
-  hold('tFire', 'fireR'); hold('tFire2', 'fireL'); hold('tJump', 'jump'); hold('tUse', 'use'); press('tAim', () => toggle('tAim', 'aim', !tch.aim)); press('tDuck', () => toggle('tDuck', 'duck', !tch.duck)); press('tLoad', () => { input.reload = true; }); press('tNade', () => { input.nade = true; }); press('tView', flip); $('tPause').onclick = pause;
+  hold('tFire', 'fireR'); hold('tFire2', 'fireL'); hold('tJump', 'jump'); hold('tUse', 'use'); press('tAim', () => toggle('tAim', 'aim', !tch.aim)); press('tDuck', () => toggle('tDuck', 'duck', !tch.duck)); press('tLoad', () => { input.reload = true; }); press('tNade', () => { input.nade = true; }); press('tView', flip); press('tMark', mark); $('tPause').onclick = pause;
   for (let i = 0; i < 4; i++) { const b = document.createElement('button'), n = document.createElement('span'), a = document.createElement('b'); b.append(n, a); b.addEventListener('pointerdown', e => { if (state === 'play') { e.stopPropagation(); input.slot = i; } }); $('bar').append(b); }
 }
 let swiped = 0;
@@ -117,9 +137,14 @@ function readInput(dt) {
 }
 
 // ---------- what happened this step ----------
-const team = e => mode === 'gun' ? (e === me ? 'u' : 't') : e.side ? 't' : 'u';
+const team = e => sim.ffa ? (e === me ? 'u' : 't') : e.side ? 't' : 'u', CAUSE = { bomb: 'Bomb', grenade: 'Grenade', mortar: 'Mortar' };
 function feed(parts, mine) { const d = document.createElement('div'); for (const [t, c] of parts) { const s = document.createElement('span'); s.textContent = t; if (c) s.className = c; d.append(s); } if (mine) d.className = 'me'; $('feed').append(d); while ($('feed').children.length > 5) $('feed').firstChild.remove(); setTimeout(() => d.remove(), 6000); }
-let bt = 0; function banner(a, b = '', cls = '', secs = 3) { $('banner').hidden = false; $('banner').className = cls; $('banner').firstElementChild.textContent = a; $('banner').lastElementChild.textContent = b; clearTimeout(bt); bt = setTimeout(() => { $('banner').hidden = true; }, secs * 1000); }
+let bt = 0; function banner(a, b = '', cls = '', secs = 3) { $('banner').hidden = false; $('banner').className = cls + (sim?.phase === 'live' ? ' small' : ''); $('banner').firstElementChild.textContent = a; $('banner').lastElementChild.textContent = b; clearTimeout(bt); bt = setTimeout(() => { $('banner').hidden = true; }, secs * 1000); }
+function medal(n, got) {
+  const el = $('medal'), a = document.createElement('b'); a.textContent = `+${n}`; el.replaceChildren(a, ...got.map(t => { const d = document.createElement('span'); d.textContent = t; return d; })); el.getAnimations().forEach(q => q.cancel()); el.animate([{ opacity: 1, transform: 'translateX(-50%) scale(1.25)' }, { opacity: 1, transform: 'translateX(-50%)', offset: .08 }, { opacity: 1, transform: 'translateX(-50%)', offset: .75 }, { opacity: 0, transform: 'translateX(-50%)' }], { duration: 1900 });
+  const up = me.multi > 1 ? Math.min(5, me.multi) : 1; for (let k = 0; k <= Math.min(got.length, 3); k++) Sound.tone('triangle', 660 * 1.12 ** (up + k), 760 * 1.12 ** (up + k), .12, .16, undefined, undefined, .05 + k * .07);
+}
+const buzz = ms => { if (TOUCH) try { navigator.vibrate?.(ms); } catch {} };
 const flash = (id, ms, cls = '') => { const el = $(id); el.className = cls; el.getAnimations().forEach(a => a.cancel()); el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: 'ease-in' }); };
 function handle() {
   for (const e of sim.events) {
@@ -131,38 +156,77 @@ function handle() {
       else { const h0 = e.hits[0]; if (fp) { fx.glow(mz.x, mz.y, mz.z, 6, 22); fx.muzzle(mz.x + h0.dx * .1, mz.y, mz.z + h0.dz * .1, h0.dx, h0.dy, h0.dz); } else fx.muzzle(mz.x, mz.y, mz.z, h0.dx, h0.dy, h0.dz); Sound.gun(e.gun, mine ? undefined : who.x, who.z); }
       for (const h of e.hits) { if (e.gun !== 'knife') fx.tracer(mz.x, mz.y, mz.z, h.x, h.y, h.z); if (h.who >= 0) { const o = sim.ents[h.who]; if (o === me && !third) continue; fx.hit(h, M.heightAt(h.x, h.z) > o.y + .5 ? o.y : M.heightAt(h.x, h.z), M.trace(h.x, h.y, h.z, h.dx, h.dy, h.dz, 2.4)); } else if (h.n) { fx.wall(h); if (Math.random() < .5) Sound.hiss('bandpass', 1800, 500, .07, .25, h.x, h.z); } }
     }
-    if (e.t === 'hurt') { if (who === me) { flash('pain', 260 + e.n * 14); const o = sim.ents[e.by]; if (o) { const a = Math.atan2(-(o.x - me.x), -(o.z - me.z)); $('from').style.transform = `rotate(${yaw - a}rad)`; flash('from', 900); } Sound.hiss('lowpass', 700, 200, .12, .7); shake = Math.min(.5, shake + e.n * .006); } else if (e.by === me.id) { flash('hit', e.fatal ? 420 : 180, e.fatal ? 'kill' : ''); Sound.tone('triangle', e.head ? 1700 : 950, e.head ? 1300 : 700, .07, .3); } }
-    if (e.t === 'die') { const k = sim.ents[e.by]; feed(k ? [[k.name + '  ', team(k)], [`${GUNS[e.gun]?.name || (e.gun === 'bomb' ? 'Bomb' : 'Grenade')}${e.head ? ', headshot' : ''}  `], [who.name, team(who)]] : [[who.name, team(who)], [' died']], who === me || e.by === me.id); Sound.hiss('lowpass', 420, 90, .25, .5, who.x, who.z); if (who === me) { watch = k && k !== me ? k : null; toggle('tAim', 'aim', false); toggle('tDuck', 'duck', false); } }
+    if (e.t === 'hurt') { if (who === me) { buzz(30); flash('pain', 260 + e.n * 14); const o = sim.ents[e.by]; if (o) { const a = Math.atan2(-(o.x - me.x), -(o.z - me.z)); $('from').style.transform = `rotate(${yaw - a}rad)`; flash('from', 900); } Sound.hiss('lowpass', 700, 200, .12, .7); shake = Math.min(.5, shake + e.n * .006); } else if (e.by === me.id) { flash('hit', e.fatal ? 420 : 180, e.fatal ? 'kill' : ''); Sound.tone('triangle', e.head ? 1700 : 950, e.head ? 1300 : 700, .07, .3); } }
+    if (e.t === 'die') { const k = sim.ents[e.by]; feed(k ? [[k.name + '  ', team(k)], [`${GUNS[e.gun]?.name || (CAUSE[e.gun] || 'Grenade')}${e.head ? ', headshot' : ''}  `], [who.name, team(who)]] : [[who.name, team(who)], [e.gun === 'storm' ? ' was lost in the storm' : ' died']], who === me || e.by === me.id); Sound.hiss('lowpass', 420, 90, .25, .5, who.x, who.z); if (who === me) { watch = k && k !== me ? k : null; toggle('tAim', 'aim', false); toggle('tDuck', 'duck', false); } }
     if (e.t === 'spawn' && mine) { yaw = e.yaw; pitch = 0; watch = null; }
     if (e.t === 'step') Sound.step(mine ? undefined : who.x, who.z, mine ? .05 : .13); if (e.t === 'jump' || e.t === 'land' || e.t === 'slide') Sound.step(mine ? undefined : who.x, who.z, e.t === 'slide' ? .25 : .12);
     if (e.t === 'reload') { const l = GUNS[who.guns[who.slot].id].reload; if (mine) arms.span = l; Sound.reload(l, mine ? undefined : who.x, who.z); } if (e.t === 'dry' && mine) Sound.click(); if (e.t === 'swap' && mine) Sound.click();
-    if (e.t === 'got' && mine) { Sound.click(); Sound.tone('triangle', 520, 780, .1, .15); feed([['Picked up ' + (e.gun ? GUNS[e.gun].name : { med: 'medkit, +50 health', armor: style === 'shields' ? 'shield, +50' : 'body armor', ammo: 'ammo', nade: 'grenade' }[e.kind])]]); }
+    if (e.t === 'got' && mine) { Sound.click(); Sound.tone('triangle', 520, 780, .1, .15); feed([['Picked up ' + (e.gun ? (e.gold ? 'gold ' : '') + GUNS[e.gun].name : { med: 'medkit, +50 health', armor: style === 'shields' ? 'shield, +50' : 'body armor', ammo: 'ammo', nade: 'grenade' }[e.kind])]]); }
     if (e.t === 'boom') { fx.boom(e.x, e.y, e.z, e.big); Sound.boom(e.x, e.z, e.big); shake = Math.min(1, shake + 9 / (3 + Math.hypot(cam.position.x - e.x, cam.position.z - e.z))); } if (e.t === 'clink') Sound.tone('triangle', 2400, 1500, .05, .16, e.x, e.z); if (e.t === 'beep') Sound.tone('square', 1500, 1500, .08, .3, e.x, e.z); if (e.t === 'work') Sound.click(who.x, who.z);
-    if (e.t === 'ready') { fx.clear(); const atk = sim.attacking(me); banner(mode === 'bomb' ? `Round ${e.round}` : MODES[mode].name, mode === 'bomb' ? atk ? 'You are attacking' : 'You are defending' : MODES[mode].about, '', 3); }
+    if (e.t === 'ready') { fx.clear(); const atk = sim.attacking(me); banner(['bomb', 'royale', 'outbreak'].includes(mode) ? `Round ${e.round}` : MODES[mode].name, mode === 'bomb' ? atk ? 'You are attacking' : 'You are defending' : mode === 'outbreak' ? e.h.includes(me.id) ? 'You are a hunter. Catch everyone' : 'Survive 90 seconds' : mode === 'royale' ? 'One life. Find a gun and stay ahead of the storm' : MODES[mode].about, mode === 'outbreak' ? e.h.includes(me.id) ? 'them' : 'us' : '', 3); }
     if (e.t === 'wave') banner(`Wave ${e.wave} of 8`, `${sim.left} enemies incoming`); if (e.t === 'rung' && mine) { banner(GUNS[e.gun].name, `Weapon ${me.rung + 1} of ${LADDER.length}`, '', 1.4); Sound.tone('triangle', 600, 1200, .16, .25); }
     if (e.t === 'plant') { banner('Bomb planted', `Site ${M.SITES[e.site].name}`, who.side ? 'them' : 'us', 2.5); Sound.tone('square', 900, 900, .3, .2); } if (e.t === 'drop') feed([['The bomb was dropped']]);
-    if (e.t === 'round') { const win = e.team === me.team; banner(mode === 'coop' ? win ? 'Town held' : 'Overrun' : win ? 'Round won' : 'Round lost', e.why, win ? 'us' : 'them', 4.6); for (const [i, f] of (win ? [440, 554, 659] : [440, 370, 294]).entries()) Sound.tone('triangle', f, f, .35, .22, undefined, undefined, i * .15); }
+    if (e.t === 'round') { const win = e.team === me.team; banner(mode === 'coop' ? win ? 'Position held' : 'Overrun' : win ? 'Round won' : 'Round lost', e.why, win ? 'us' : 'them', 4.6); for (const [i, f] of (win ? [440, 554, 659] : [440, 370, 294]).entries()) Sound.tone('triangle', f, f, .35, .22, undefined, undefined, i * .15); }
+    if (e.t === 'medal' && mine) { buzz(20); medal(e.n, e.got); }
+    if (e.t === 'streak') {
+      const ours = !sim.foe(me, who) || mine, n = { scan: 3, crate: 5, mortar: 8 }[e.what];
+      if (mine) banner(`${n} in a row`, { scan: 'Radar scan: every enemy shows on your map', crate: 'A gold weapon landed next to you', mortar: 'Mortars are on the way' }[e.what], 'us', 2.2); else feed([[who.name, team(who)], [{ scan: ' scanned the map', crate: ' earned a gold weapon', mortar: ' called in mortars' }[e.what]]]);
+      if (e.what === 'mortar') { for (let k = 0; k < 6; k++) Sound.tone('sine', 1500, 420, 1.5, .12, undefined, undefined, .5 + k * .5); if (!ours) banner('Mortars incoming', 'Get next to a wall', 'them', 2.4); }
+    }
+    if (e.t === 'storm') { const n = sim.map.storm; if (e.on === 0) { banner(`${n} coming`, 'In 6 seconds nobody can see far, and radar goes dark', '', 3); Sound.tone('sawtooth', 300, 420, 1.1, .09); Sound.tone('sawtooth', 300, 420, 1.1, .09, undefined, undefined, 1.3); } if (e.on === 1) feed([[`${n}: gold weapons dropped, marked on the ground`]]); if (e.on === 2) feed([[`${n} has passed`]]); }
+    if (e.t === 'zone' && sim.phase === 'live') { banner('New point', 'Follow the marker', '', 1.8); Sound.tone('triangle', 500, 760, .25, .2); }
+    if (e.t === 'turned') { if (mine) banner('You were caught', 'Now hunt the others with your knife', 'them', 2.6); else feed([[who.name, 't'], [' is now a hunter']]); Sound.tone('sawtooth', 190, 70, .5, .16); }
+    if (e.t === 'heavy') { banner('Heavy incoming', 'Slow, armored, and carrying a shotgun', 'them', 2.6); Sound.tone('sawtooth', 90, 60, .9, .25); }
+    if (e.t === 'ping' && (mine || !sim.foe(me, who))) { pings = pings.filter(q => q.id !== e.id); pings.push({ id: e.id, x: e.x, y: e.y + .4, z: e.z, name: who.name, until: performance.now() + 6000 }); Sound.tone('triangle', 1250, 1250, .07, .16); Sound.tone('triangle', 1650, 1650, .1, .16, undefined, undefined, .09); }
     if (e.t === 'over') board(true);
   }
   sim.events.length = 0;
 }
 
 // ---------- drawing ----------
-const radarBase = (() => { const c = document.createElement('canvas'); c.width = 252; c.height = 192; const g = c.getContext('2d'); g.fillStyle = '#0d1c1ed0'; g.fillRect(0, 0, 252, 192); for (let j = 0; j < M.GD; j++) for (let i = 0; i < M.GW; i++) { const h = M.cellHeight(i, j); g.fillStyle = h > 2.8 ? '#0000' : M.isOpen(i, j) ? h ? '#a8926b' : '#8a7755' : '#54482f'; g.fillRect(i * 6, j * 6, 6, 6); } g.fillStyle = '#ffffffd0'; g.font = '800 26px "Barlow Condensed",sans-serif'; g.textAlign = 'center'; for (const s of M.SITES) g.fillText(s.name, (s.x + s.w / 2) * 6, (s.z + s.d / 2) * 6 + 9); return c; })();
+const radarBase = document.createElement('canvas'); radarBase.width = 252; radarBase.height = 192;
+function drawRadar() { const g = radarBase.getContext('2d'); g.clearRect(0, 0, 252, 192); g.fillStyle = '#0d1c1ed0'; g.fillRect(0, 0, 252, 192); for (let j = 0; j < M.GD; j++) for (let i = 0; i < M.GW; i++) { const h = M.cellHeight(i, j); if (h > 2.4) continue; g.fillStyle = M.isOpen(i, j) ? h ? '#a8926b' : '#8a7755' : '#54482f'; g.fillRect(i * 6, j * 6, 6, 6); } }
 function radar() {
-  const g = $('radar').getContext('2d'), k = 3; g.clearRect(0, 0, 252, 192); g.drawImage(radarBase, 0, 0); const spotted = new Set(); for (const e of sim.ents) if (e.alive && e.bot && !sim.foe(me, e) && e.brain.visible && e.brain.target) spotted.add(e.brain.target);
-  for (const l of sim.loot) if (!(l.off > 0) && l.kind === 'gun') { g.fillStyle = '#ffe08a'; g.fillRect(l.x * k - 1.5, l.z * k - 1.5, 3, 3); }
-  for (const e of sim.ents) { if (!e.alive || (sim.foe(me, e) && !spotted.has(e))) continue; g.save(); g.translate(e.x * k, e.z * k); g.rotate(-e.yaw); g.fillStyle = e === me ? '#fff' : sim.foe(me, e) ? '#ff4a32' : '#ff9d3c'; g.beginPath(); g.moveTo(0, -8); g.lineTo(5.5, 6); g.lineTo(0, 3); g.lineTo(-5.5, 6); g.fill(); g.restore(); }
+  const g = $('radar').getContext('2d'), k = 3, dark = sim.storm.state === 'on' && mode !== 'royale', spotted = new Set(); g.clearRect(0, 0, 252, 192); g.globalAlpha = dark ? .35 : 1; g.drawImage(radarBase, 0, 0); g.globalAlpha = 1; g.textAlign = 'center';
+  if (mode === 'bomb') { g.fillStyle = '#ffffffd0'; g.font = '800 26px "Barlow Condensed",sans-serif'; for (const s of M.SITES) g.fillText(s.name, (s.x + s.w / 2) * 6, (s.z + s.d / 2) * 6 + 9); }
+  if (sim.zone) { g.fillStyle = OWNER[sim.zone.own] + '70'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(sim.zone.x * k, sim.zone.z * k, sim.zone.r * k, 0, 7); g.fill(); g.stroke(); }
+  if (sim.ring) { g.fillStyle = '#c9803b99'; g.beginPath(); g.rect(0, 0, 252, 192); g.arc(sim.ring.x * k, sim.ring.z * k, sim.ring.r * k, 0, 7, true); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(sim.ring.x * k, sim.ring.z * k, sim.ring.r * k, 0, 7); g.stroke(); }
+  if (dark) { g.fillStyle = '#ffffffc0'; g.font = '600 24px "Barlow Condensed",sans-serif'; g.fillText('No signal', 126, 30); }
+  else { const all = sim.scans[me.team] > 0; for (const e of sim.ents) if (all && sim.foe(me, e)) spotted.add(e); else if (e.alive && e.bot && !sim.foe(me, e) && e.brain.visible && e.brain.target) spotted.add(e.brain.target); }
+  for (const l of sim.loot) if (!(l.off > 0) && l.kind === 'gun' && (!dark || l.gold)) { const q = l.gold ? 3 : 1.5; g.fillStyle = l.gold ? '#ffc21f' : '#ffe08a'; g.fillRect(l.x * k - q, l.z * k - q, q * 2, q * 2); }
+  for (const e of sim.ents) { if (!e.alive || (sim.foe(me, e) ? !spotted.has(e) : dark && e !== me)) continue; g.save(); g.translate(e.x * k, e.z * k); g.rotate(-e.yaw); g.fillStyle = e === me ? '#fff' : sim.foe(me, e) ? '#ff4a32' : '#ff9d3c'; g.beginPath(); g.moveTo(0, -8); g.lineTo(5.5, 6); g.lineTo(0, 3); g.lineTo(-5.5, 6); g.fill(); g.restore(); }
   const b = sim.bomb; if (b.state === 'dropped' || b.state === 'planted' || (b.state === 'carried' && sim.attacking(me))) if (b.state === 'planted' || sim.attacking(me)) { const c = b.state === 'carried' ? sim.ents[b.by] : b; g.strokeStyle = '#ff3020'; g.lineWidth = 2.5; g.beginPath(); g.arc(c.x * k, c.z * k, 8, 0, 7); g.stroke(); }
 }
+const OWNER = { '-1': '#ffffff', 0: '#f08a24', 1: '#3fa4e6', 2: '#ffd84a' };
+const wall = curtain(34, true), zoneMark = curtain(1.6, false); scene.add(wall, zoneMark);
+// Storm light, wind, the closing ring and the zone to hold
+function weather(dt) {
+  const q = sim.ring, z = sim.zone, out = q && Math.hypot(cam.position.x - q.x, cam.position.z - q.z) > q.r, want = q ? out ? .8 : 0 : sim.storm.state === 'on' ? .88 : sim.storm.state === 'warn' ? .22 : 0;
+  thick += (want - thick) * Math.min(1, dt * (q ? 3 : .7)); if (thick < .004) thick = 0; town.storm(thick); Sound.wind(thick); if (thick > .05 && dt) fx.gust(cam.position, thick, town.dust);
+  wall.visible = !!q; if (q) { wall.position.set(q.x, 0, q.z); wall.scale.set(q.r, 1, q.r); wall.material.uniforms.col.value.setRGB(...town.dust); wall.material.uniforms.time.value = sim.time; wall.material.uniforms.wide.value = Math.max(6, Math.round(q.r)); }
+  zoneMark.visible = !!z; if (z) { zoneMark.position.set(z.x, M.heightAt(z.x, z.z) + .02, z.z); zoneMark.scale.set(z.r, 1, z.r); zoneMark.material.uniforms.col.value.set(OWNER[z.own]); zoneMark.material.uniforms.time.value = sim.time; zoneMark.material.uniforms.wide.value = 30; }
+}
+// Labels that float over a place in the world and stay on the edge of the screen when it is behind you
+function pin(el, x, y, z, text) { const v = V(x, y, z).applyMatrix4(cam.matrixWorldInverse), back = v.z > -.1; if (back) v.z = -.1; v.applyMatrix4(cam.projectionMatrix); let px = v.x, py = v.y; const m = Math.max(Math.abs(px) / .86, Math.abs(py) / .7); if (m > 1 || back) { px /= m; py /= m; } if (el.textContent !== text) el.textContent = text; const half = el.offsetWidth / 2 + 6; el.style.transform = `translate(${Math.max(half, Math.min(innerWidth - half, (px * .5 + .5) * innerWidth))}px,${(-py * .5 + .5) * innerHeight}px) translate(-50%,-50%)`; }
+function marks() {
+  const now = performance.now(), z = sim.zone, away = (x, q) => Math.round(Math.hypot(x - me.x, q - me.z)); $('mark').hidden = !z || !me.alive || away(z.x, z.z) < z.r; if (!$('mark').hidden) pin($('mark'), z.x, 3, z.z, `Point ${away(z.x, z.z)} m`);
+  pings = pings.filter(q => q.until > now); const box = $('pings'); while (box.children.length < pings.length) box.append(document.createElement('div')); [...box.children].forEach((d, i) => { const q = pings[i]; d.hidden = !q; if (q) pin(d, q.x, q.y, q.z, `${q.name} marked this, ${away(q.x, q.z)} m`); });
+}
 const last = {}; const set = (id, v) => { if (last[id] !== v) { last[id] = v; $(id).textContent = v; } };
+function job() {                                               // one line saying what to do right now
+  if (sim.phase === 'end') return '';
+  if (sim.zone) { const q = sim.zone, t = Math.max(0, Math.ceil(q.t)); return `${q.own === 2 ? 'The point is contested' : q.own < 0 ? 'Nobody holds the point' : q.own === me.team ? 'Your team holds the point' : 'Take the point back'}. It moves in ${t}`; }
+  if (sim.ring) { const q = sim.ring, d = Math.hypot(me.x - q.x, me.z - q.z) - q.r, n = sim.ents.filter(e => e.alive).length; return d > 0 ? `You are in the storm. Get inside, ${Math.ceil(d)} m` : `${n} players left`; }
+  if (mode === 'outbreak') return me.hunter ? `${sim.score[0]} left to catch` : `${sim.score[0]} still standing`; return '';
+}
 function hud() {
-  const w = me.guns[me.slot], g = GUNS[w.id], b = sim.bomb, left = Math.max(0, Math.ceil(b.state === 'planted' ? b.t : sim.clock)); set('scoreUs', mode === 'gun' ? me.rung + 1 : sim.score[0]); set('scoreThem', mode === 'gun' ? Math.max(...sim.ents.filter(e => e !== me).map(e => e.rung)) + 1 : mode === 'coop' ? sim.left + sim.ents.filter(e => e.side && e.alive).length : sim.score[1]);
+  const w = me.guns[me.slot], g = GUNS[w.id], b = sim.bomb, left = Math.max(0, Math.ceil(b.state === 'planted' ? b.t : sim.clock)); set('scoreUs', mode === 'gun' ? me.rung + 1 : mode === 'royale' ? me.wins : sim.score[0]); set('scoreThem', mode === 'gun' ? Math.max(...sim.ents.filter(e => e !== me).map(e => e.rung)) + 1 : mode === 'royale' ? Math.max(...sim.ents.filter(e => e !== me).map(e => e.wins)) : mode === 'coop' ? sim.left + sim.ents.filter(e => e.side && e.alive).length : sim.score[1]);
   set('clock', mode === 'coop' && sim.phase === 'live' ? `Wave ${sim.wave}` : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`); $('clock').classList.toggle('hot', b.state === 'planted' || (sim.phase === 'live' && left <= 10));
   for (const [id, s] of [['pipsUs', 0], ['pipsThem', 1]]) { const t = mode === 'bomb' || (mode === 'coop' && !s) ? sim.ents.filter(e => e.side === s).map(e => e.alive ? 1 : 0).join('') : ''; if (last[id] !== t) { last[id] = t; $(id).replaceChildren(...[...t].map(c => { const i = document.createElement('i'); if (c === '0') i.className = 'out'; return i; })); } }
-  set('hpn', Math.ceil(me.hp)); $('hp').style.width = me.hp + '%'; $('hp').style.background = me.hp < 30 ? '#ff4a32' : ''; $('arm').hidden = me.armor <= 0 && style !== 'shields'; set('arn', Math.ceil(me.armor)); $('ar').style.width = me.armor + '%';
+  set('hpn', Math.ceil(me.hp)); $('hp').style.width = me.hp / me.max * 100 + '%'; $('hp').style.background = me.hp < 30 ? '#ff4a32' : ''; $('arm').hidden = me.armor <= 0 && style !== 'shields'; set('arn', Math.ceil(me.armor)); $('ar').style.width = me.armor + '%';
   set('gun', g.name); set('mag', me.reload > 0 ? '...' : g.mag ? w.ammo : ''); set('spare', g.mag ? w.spare > 900 ? '' : w.spare : ''); set('slots', me.guns.map((q, i) => q && i !== me.slot && !TOUCH ? `${i + 1} ${GUNS[q.id].name.split(' ').pop()}` : '').filter(Boolean).concat(me.nades ? [`${TOUCH ? '' : 'G '}${me.nades} grenade${me.nades > 1 ? 's' : ''}`] : []).join('   ')); $('tNade').hidden = !me.nades;
-  const atk = sim.attacking(me), site = M.SITES[sim.plan]?.name; set('goal', !me.alive ? sim.phase === 'live' && me.wait > 0 ? `Back in ${Math.ceil(me.wait)}` : watch ? `Watching ${watch.name}` : '' : mode !== 'bomb' ? '' : b.state === 'planted' ? atk ? 'Guard the bomb' : `Defuse the bomb at ${M.SITES[b.site].name}` : atk ? b.state === 'carried' && b.by === me.id ? `You have the bomb. Your team is pushing ${site}` : b.state === 'dropped' ? 'Pick up the bomb' : `Push site ${site}` : 'Stop them planting at A or B');
+  const atk = sim.attacking(me), site = M.SITES[sim.plan]?.name; set('goal', !me.alive ? sim.phase === 'live' && me.wait > 0 ? `Back in ${Math.ceil(me.wait)}` : watch ? `Watching ${watch.name}` : '' : mode !== 'bomb' ? job() : b.state === 'planted' ? atk ? 'Guard the bomb' : `Defuse the bomb at ${M.SITES[b.site].name}` : atk ? b.state === 'carried' && b.by === me.id ? `You have the bomb. Your team is pushing ${site}` : b.state === 'dropped' ? 'Pick up the bomb' : `Push site ${site}` : 'Stop them planting at A or B');
+  $('sky').hidden = sim.storm.state === 'clear' || mode === 'royale'; if (!$('sky').hidden) set('sky', `${sim.map.storm} ${sim.storm.state === 'warn' ? 'in' : 'for'} ${Math.max(0, Math.ceil(sim.storm.t))}`); set('streak', me.streak > 1 && mode !== 'royale' ? `${me.streak} in a row` : ''); $('tMark').hidden = sim.ffa; marks();
   if (TOUCH) weaponBar();
   const E = TOUCH ? 'Hold Use' : 'Hold E'; let p = me.work ? '' : me.can === 'plant' ? `${E} to plant the bomb` : me.can === 'defuse' ? `${E} to defuse` : ''; if (!p && me.alive && !me.can && me.guns[0] && me.guns[1]) for (const l of sim.loot) if (l.kind === 'gun' && !(l.off > 0) && Math.hypot(l.x - me.x, l.z - me.z) < 1.3 && !me.guns.some(q => q?.id === l.gun)) p = `${TOUCH ? 'Tap Use' : 'E'} to swap for ${GUNS[l.gun].name}`; $('prompt').hidden = !p; set('prompt', p); $('tUse').hidden = !p && !me.work;
   $('work').hidden = !me.work; if (me.work) { const pl = me.can === 'plant'; $('work').firstElementChild.textContent = pl ? 'Planting' : 'Defusing'; $('work').querySelector('i').style.width = me.work / (pl ? 3 : 5) * 100 + '%'; }
@@ -170,13 +234,14 @@ function hud() {
   const tags = sim.ents.filter(e => e !== me && e.alive && !sim.foe(me, e)), box = $('tags'); while (box.children.length < tags.length) box.append(document.createElement('div')); [...box.children].forEach((d, i) => { const e = tags[i]; if (!e) { d.hidden = true; return; } const v = V(e.x, e.y + 2.1 - e.duck * .5, e.z).project(cam); d.hidden = v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1; if (d.textContent !== e.name) d.textContent = e.name; d.style.transform = `translate(${(v.x * .5 + .5) * innerWidth}px,${(-v.y * .5 + .5) * innerHeight}px) translate(-50%,-50%)`; });
 }
 function things(t) {
-  const live = new Set(); for (const l of sim.loot) { if (l.off > 0) continue; live.add(l.id); let m = lootView.get(l.id); if (!m) { m = makeLoot(l.kind, l.gun); scene.add(m); lootView.set(l.id, m); } m.position.set(l.x, l.y, l.z); const it = m.userData.item; it.rotation.y = t * 1.1 + l.id; it.position.y = .66 + Math.sin(t * 2 + l.id) * .05; }
+  const live = new Set(); for (const l of sim.loot) { if (l.off > 0) continue; live.add(l.id); let m = lootView.get(l.id); if (!m) { m = makeLoot(l.kind, l.gun, l.gold); scene.add(m); lootView.set(l.id, m); } m.position.set(l.x, l.y, l.z); const it = m.userData.item; it.rotation.y = t * 1.1 + l.id; it.position.y = .66 + Math.sin(t * 2 + l.id) * .05; }
   for (const [id, m] of lootView) if (!live.has(id)) { scene.remove(m); lootView.delete(id); }
   const up = new Set(sim.nades.map(n => n.id)); for (const n of sim.nades) { let m = nadeView.get(n.id); if (!m) { m = makeNade(); scene.add(m); nadeView.set(n.id, m); } m.position.set(n.x, n.y, n.z); m.rotation.set(t * 9, t * 6, 0); } for (const [id, m] of nadeView) if (!up.has(id)) { scene.remove(m); nadeView.delete(id); }
   const b = sim.bomb; bomb.visible = b.state === 'planted' || b.state === 'dropped' || b.state === 'safe'; if (bomb.visible) { bomb.position.set(b.x, b.y, b.z); bomb.userData.lamp.visible = b.state === 'planted' && (b.t * (b.t > 10 ? 1 : b.t > 4 ? 2 : 5)) % 1 > .6; }
 }
+const MENU = { town: { at: [47, 4.2, 47], tilt: -.035, yaw: .3 }, port: { at: [47, 5, 58], tilt: -.05, yaw: .3 }, fort: { at: [47, 5, 58], tilt: -.05, yaw: .3 } };
 function camera(dt) {
-  if (!sim) { menuT += dt; const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, a = calm ? .3 : Math.sin(menuT * .05) * .22 + .3; cam.position.set(47, 4.2, 47); cam.rotation.set(-.035, a, 0, 'YXZ'); setFov(62); return; }
+  if (!sim) { menuT += dt; const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, a = calm ? .3 : Math.sin(menuT * .05) * .22 + .3; const q = MENU[M.MAP.theme]; cam.position.set(...q.at); cam.rotation.set(q.tilt, a - .3 + q.yaw, 0, 'YXZ'); setFov(62); return; }
   shake *= Math.exp(-dt * 6); const g = GUNS[me.guns[me.slot].id], w = !me.alive && watch?.alive ? watch : null, z = me.alive && input.ads ? g.zoom || 1 : 1, wide = innerWidth < innerHeight ? 88 : 74; fov += (wide / (third && !g.scope ? 1 + (z - 1) * .6 : z) + (me.sprint ? 5 : 0) - fov) * Math.min(1, dt * 14); setFov(fov);
   const inside = me.alive && (!third || (g.scope && input.ads)); let e = w || me, y = w ? w.yaw : yaw, p = w ? w.pitch * .5 : me.alive ? pitch : -.35; const r = shake * .03; cam.rotation.set(p + (Math.random() - .5) * r, y + (Math.random() - .5) * r, 0, 'YXZ');
   if (inside) { const bob = me.ground ? Math.min(1, Math.hypot(me.vx, me.vz) / 5) * .022 : 0; cam.position.set(me.x, me.y + eyeHeight(me) + Math.abs(Math.sin(arms.t)) * bob, me.z); }
@@ -190,7 +255,8 @@ function tick(dt) {
   if (sim && (state === 'play' || (room && state === 'pause'))) { if (state === 'play') readInput(dt); for (let left = dt; left > 1e-5; left -= 1 / 40) sim.step(Math.min(left, 1 / 40)); room?.sync(sim, dt); handle(); }
   const run = state === 'play' || state === 'over' || room ? dt : 0, inside = camera(state === 'pause' && !room ? 0 : dt); frame++;
   if (sim) {
-    sim.ents.forEach((e, i) => { const s = bodies[i], show = !(e === me && inside) && (e.alive || s.dead); s.root.visible = show; if (!e.alive && !s.dead && e.deaths === 0) { s.root.visible = false; return; } if (e.alive) s.hold(e.guns[e.slot].id); const d = Math.hypot(e.x - cam.position.x, e.z - cam.position.z); if (e === me && inside && !opt.sharp) return; if (opt.sharp || d < 28 || (frame + i) % 2 === 0) s.update(e, opt.sharp || d < 28 ? run : run * 2, true); s.root.visible = show || (e === me && e.alive && opt.sharp && !inside); if (blobs[i]) { blobs[i].visible = e.alive && show; blobs[i].position.set(e.x, M.heightAt(e.x, e.z) + .02, e.z); } });
+    weather(run); arms.s.wear(skin(me)); const ahead = V(0, 0, -1).applyEuler(cam.rotation);
+    sim.ents.forEach((e, i) => { const s = bodies[i], show = !(e === me && inside) && (e.alive || s.dead); s.root.visible = show; if (!e.alive && !s.dead && e.deaths === 0) { s.root.visible = false; return; } if (e.alive) { const w = e.guns[e.slot]; if (w) s.hold(w.id, w.gold); s.wear(skin(e), e.heavy ? 1.15 : 1); } const ex = e.x - cam.position.x, ez = e.z - cam.position.z, d = Math.hypot(ex, ez); if (!opt.sharp && d > 5 && ex * ahead.x + ez * ahead.z < d * .1 && e !== me) { s.root.visible = false; if (blobs[i]) blobs[i].visible = false; return; } if (e === me && inside && !opt.sharp) return; if (opt.sharp || d < 28 || (frame + i) % 2 === 0) s.update(e, opt.sharp || d < 28 ? run : run * 2, true); s.root.visible = show || (e === me && e.alive && opt.sharp && !inside); if (blobs[i]) { blobs[i].visible = e.alive && show; blobs[i].position.set(e.x, M.heightAt(e.x, e.z) + .02, e.z); } });
     Sound.ear = { x: cam.position.x, z: cam.position.z, yaw: cam.rotation.y }; things(sim.time); if (state === 'play') { hud(); if (frame % 3 === 0) radar(); }
     arms.update(me, run, look, input.ads); look[0] *= .5; look[1] *= .5; arms.light.position.set(2, 3, 1).applyEuler(new THREE.Euler(0, -yaw + .7, 0));
   }
@@ -202,17 +268,16 @@ function loop(now) { requestAnimationFrame(loop); const dt = Math.min(.1, (now -
 
 // ---------- playing with friends ----------
 const say = t => { $('roomNote').textContent = t; };
-const fillSelect = (id, list, key) => { $(id).replaceChildren(...list.map(([v, n]) => { const o = document.createElement('option'); o.value = v; o.textContent = n; return o; })); $(id).onchange = () => { opt[key] = key === 'level' ? +$(id).value : $(id).value; save(); room?.setup({ mode: opt.mode, style: opt.style, level: opt.level }); }; };
-fillSelect('rMode', Object.entries(MODES).map(([k, m]) => [k, m.name]), 'mode'); fillSelect('rStyle', Object.entries(STYLES).map(([k, m]) => [k, m.name]), 'style'); fillSelect('rLevel', [[0, 'Easy'], [1, 'Normal'], [2, 'Hard']], 'level');
+selects('r-', () => { note(); room?.setup(rules()); });
 function lobby() {
   if (sim) { state = 'menu'; clearView(); sim = null; me = null; $('hud').hidden = true; } state = 'lobby'; if (document.pointerLockElement) document.exitPointerLock(); for (const p of ['menu', 'pause', 'board']) $(p).hidden = true; $('lobby').hidden = false;
   const on = !!room?.ready; $('door').hidden = on; $('inside').hidden = !on; if (!on) { $('nick').value = opt.name; return; }
-  $('code').textContent = room.code; for (const [id, k] of [['rMode', 'mode'], ['rStyle', 'style'], ['rLevel', 'level']]) { $(id).value = room.set[k]; $(id).disabled = !room.hosting; } $('begin').hidden = !room.hosting; const sides = room.set.mode === 'bomb' || room.set.mode === 'tdm'; $('sideRow').hidden = !sides; for (const k of [0, 1]) $('side' + k).setAttribute('aria-checked', room.mySide === k);
+  $('code').textContent = room.code; for (const k of Object.keys(LISTS)) { $('r-' + k).value = room.set[k]; $('r-' + k).disabled = !room.hosting; } $('rNote').textContent = MODES[room.set.mode].about; $('begin').hidden = !room.hosting; const sides = SPLIT.has(room.set.mode); $('sideRow').hidden = !sides; for (const k of [0, 1]) $('side' + k).setAttribute('aria-checked', room.mySide === k);
   $('crew').replaceChildren(...room.people.map(q => { const li = document.createElement('li'); li.textContent = q.name + (q.host ? ' (host)' : ''); if (sides) li.className = q.side ? 'them' : 'us'; return li; })); say(room.hosting ? 'Share the code. Bots fill any empty places.' : 'Waiting for the host to start.');
 }
 const openRoom = async (join) => {
   opt.name = $('nick').value.trim().slice(0, 14) || 'Player'; save(); const code = join ? cleanCode($('joinCode').value) : ''; if (join && code.length !== 6) return say('Type the six letters of the room code.'); say(join ? 'Joining' : 'Opening a room'); $('create').disabled = $('join').disabled = true;
-  try { const r = new Room({ name: opt.name, side: opt.side, code, settings: { mode: opt.mode, style: opt.style, level: opt.level }, on: { lobby, play, message: t => feed([[t]]), closed: t => { if (room !== r) return; room = null; lobby(); say(t); } } }); room = r; await r.open(); lobby(); } catch (e) { room?.close(); room = null; say(e.message); } $('create').disabled = $('join').disabled = false;
+  try { const r = new Room({ name: opt.name, side: opt.side, code, settings: rules(), on: { lobby, play, message: t => feed([[t]]), closed: t => { if (room !== r) return; room = null; lobby(); say(t); } } }); room = r; await r.open(); lobby(); } catch (e) { room?.close(); room = null; say(e.message); } $('create').disabled = $('join').disabled = false;
 };
 $('friends').onclick = () => { say(/claude/.test(location.hostname) ? 'Rooms do not work inside this Claude preview. They work on the game\'s own web address.' : ''); lobby(); }; $('create').onclick = () => openRoom(false); $('join').onclick = () => openRoom(true); $('leave').onclick = toMenu; $('begin').onclick = () => room.begin();
 for (const k of [0, 1]) $('side' + k).onclick = () => { opt.side = k; save(); room.pickSide(k); };
@@ -222,7 +287,7 @@ const invited = cleanCode(location.hash);
 window.dustline = { get room() { return room; }, get state() { return state; }, hold: false, tick, start, get sim() { return sim; }, get me() { return me; }, input: () => input, aim: (y, p) => { yaw = y; pitch = p; }, view: v => { third = v; }, cam, renderer, opt, keys, scene, bodies: () => bodies, arms: () => arms, free: (x, y, z, ry, rx, f = 62) => { cam.position.set(x, y, z); cam.rotation.set(rx, ry, 0, 'YXZ'); setFov(f); cam.updateMatrixWorld(); renderer.clear(); renderer.render(scene, cam); } };
 (async () => {
   try {
-    await new Promise(r => setTimeout(r, 30)); town = buildTown(scene, renderer, !opt.sharp); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); resize(); $('play').textContent = 'Loading soldiers'; await loadSoldier();
-    state = 'menu'; record(); $('play').disabled = $('friends').disabled = false; $('play').textContent = 'Play'; if (invited.length === 6) { lobby(); $('joinCode').value = invited; say('You were invited. Type a name, then press Join.'); } requestAnimationFrame(loop);
+    await new Promise(r => setTimeout(r, 30)); M.loadMap(opt.map); scenery(); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); resize(); $('play').textContent = 'Loading soldiers'; await loadSoldier();
+    state = 'menu'; record(); menuMap(); $('play').disabled = $('friends').disabled = false; $('play').textContent = 'Play'; if (invited.length === 6) { lobby(); $('joinCode').value = invited; say('You were invited. Type a name, then press Join.'); } requestAnimationFrame(loop);
   } catch (err) { console.error(err); $('play').textContent = 'Could not load'; $('note').textContent = 'The game could not start. Check your connection, then reload the page.'; }
 })();

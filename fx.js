@@ -27,10 +27,25 @@ export class Effects {
     this.g.setDrawRange(0, i); for (const n of ['position', 'tint', 'size']) this.g.attributes[n].needsUpdate = true;
     for (const m of this.tr) if (m.visible) { const u = m.userData, L = Math.min(5, u.len * .4); u.at += dt * 260; if (u.at > u.len) { m.visible = false; continue; } m.position.set(u.a[0] + u.d[0] * u.at, u.a[1] + u.d[1] * u.at, u.a[2] + u.d[2] * u.at); m.scale.z = Math.min(L, u.at); } for (const l of this.lights) if (l.intensity > .05) l.intensity *= Math.exp(-dt * (l.userData.fade || 18)); else l.intensity = 0;
   }
+  // Dust blowing past the camera. `k` is how thick the storm is, `tint` its colour
+  gust(c, k, tint) { for (let n = Math.random() < k ? 2 : 1; n--;) { const a = Math.random() * 6.3, d = 3 + Math.random() * 13, l = .8 + Math.random() * .3; this.puff(c.x + Math.cos(a) * d - 5, c.y - 1.6 + Math.random() * 4.5, c.z + Math.sin(a) * d, 9 + Math.random() * 8, Math.random() - .4, 3 + Math.random() * 3, tint[0] * l, tint[1] * l, tint[2] * l, .16 * k, 1.2 + Math.random() * 2, 1.4, .9); if (Math.random() < .7) this.puff(c.x + Math.cos(a) * d * .5 - 3, c.y - 1.2 + Math.random() * 2.6, c.z + Math.sin(a) * d * .5, 14 + Math.random() * 8, 0, 5, tint[0] * .7, tint[1] * .7, tint[2] * .7, .8 * k, .025, 0, .5); } }
   clear() { this.p = []; for (const q of [this.holes, this.blood]) { q.count = 0; q.userData.i = 0; } }
 }
 
+// A see-through curtain of light or dust standing on the ground: the edge of the storm, or the zone to hold
+export function curtain(height, dusty) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, height, 72, 1, true), new THREE.ShaderMaterial({ uniforms: { col: { value: new THREE.Color(1, 1, 1) }, time: { value: 0 }, wide: { value: 1 } }, side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    vertexShader: 'varying vec2 u;varying float e;void main(){u=uv;vec4 w=modelMatrix*vec4(position,1.);vec2 a=normalize(w.xz-cameraPosition.xz),b=normalize(position.xz);e=abs(dot(a,b));gl_Position=projectionMatrix*viewMatrix*w;}',
+    fragmentShader: `uniform vec3 col;uniform float time,wide;varying vec2 u;varying float e;
+float h(vec2 p){return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5);}float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+void main(){${dusty ? 'vec2 p=vec2(u.x*wide*2.2-time*1.6,u.y*7.-time*.35);float f=n(p)*.55+n(p*2.3)*.3+n(p*5.)*.15;gl_FragColor=vec4(col*(.72+f*.5),(.42+f*.6)*smoothstep(1.,.45,u.y)*smoothstep(0.,.4,e));' : 'float s=step(.5,fract(u.x*wide*.8+time*.15));gl_FragColor=vec4(col,pow(1.-u.y,2.2)*.62+(u.y<.06?.35:0.)*s);'}
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}` })); m.geometry.translate(0, height / 2, 0); m.visible = false; m.frustumCulled = false; m.renderOrder = 2; return m;
+}
+
 export const Sound = {
+  wind(k) { const c = this.ctx; if (!c || (!k && !this.gust)) return; if (!this.gust) { const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noise; s.loop = true; f.type = 'bandpass'; f.Q.value = .7; g.gain.value = 0; s.connect(f).connect(g).connect(this.bus); s.start(); this.gust = { f, g }; } const t = c.currentTime; this.gust.g.gain.setTargetAtTime(k * .5 * this.vol, t, .5); this.gust.f.frequency.setTargetAtTime(330 + Math.sin(t * .9) * 120 + Math.sin(t * 2.3) * 70, t, .3); },
   ctx: null, vol: .7, ear: { x: 0, z: 0, yaw: 0 },
   start() { try { const c = this.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); c.resume(); if (this.noise) return; this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate); const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; this.bus = c.createDynamicsCompressor(); this.bus.threshold.value = -16; this.bus.connect(c.destination); } catch { this.ctx = null; } },
   place(x, z) { if (x === undefined) return { v: 1, pan: 0, far: 0 }; const dx = x - this.ear.x, dz = z - this.ear.z, d = Math.hypot(dx, dz), c = Math.cos(this.ear.yaw), s = Math.sin(this.ear.yaw); return { v: 1 / (1 + (d / 9) ** 1.5), pan: d < 1 ? 0 : (dx * c - dz * s) / d * .8, far: d }; },

@@ -1,13 +1,14 @@
 # Dustline
 
-A team shooter set in a desert town. It runs in the browser on PC, phone and tablet, against bots or with friends in a private room.
+A team shooter with three maps, seven modes and up to 16 fighters. It runs in the browser on PC, phone and tablet, against bots or with friends in a private room.
 
 There is no build step: serve this folder with any static web server and open `index.html`.
 
 | File | What it does |
 | --- | --- |
-| `map.js` | Town layout, cover, weapon spots, collision and bot routes. Edit the tables at the top to change the map. |
-| `sim.js` | Rules: movement, guns, pickups, bots, the four modes and three fight styles. |
+| `maps.js` | The three map layouts as tables: buildings, cover, bomb sites and points. Edit these to change a map or add one. |
+| `map.js` | Loads a layout and works out collision, sight lines, weapon spots and bot routes. |
+| `sim.js` | Rules: movement, guns, pickups, bots, modes, fight styles, twists, kill streaks and storms. |
 | `net.js` | Private rooms over PeerJS. The host's browser runs the match. |
 | `town.js`, `guns.js`, `soldier.js`, `fx.js` | Graphics and sound. |
 | `main.js` | Menus, input, camera and HUD. |

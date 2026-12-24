@@ -1,6 +1,6 @@
-// Builds the desert town that map.js describes: textures, buildings, props, light and sky.
+// Builds the place that map.js describes: textures, buildings, props, light and sky.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import * as M from './map.js';
 
@@ -21,7 +21,11 @@ function surface(size, fn, bump) {
 const mix = (a, b, t) => a + (b - a) * t, step = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 function blocks(u, v, cols, rows, gap) { const r = Math.floor(v * rows), uu = u * cols + (r % 2) * .5, c = Math.floor(uu), fx = uu - c, fy = v * rows - r, e = Math.min(fx, 1 - fx) / cols * rows, f = Math.min(fy, 1 - fy); return { edge: step(gap * .4, gap, Math.min(e, f)), tone: lattice[((c % cols) * 71 + r * 193) & 4095] }; }
 
+let cache = null;
 function makeMaterials(size) {
+  if (cache?.size === size) return cache.mats; const mats = createMaterials(size); cache = { size, mats }; return mats;
+}
+function createMaterials(size) {
   const std = (t, extra) => new THREE.MeshStandardMaterial({ ...t, vertexColors: true, roughness: .95, metalness: 0, ...extra });
   const plaster = surface(size, (u, v) => { const a = fbm(u, v, 3, 5), f = fbm(u + .3, v + .7, 28, 3), trowel = fbm(u * 1, v * .5 + .2, 12, 3), crack = (1 - step(0, .004, Math.abs(fbm(u + .1, v + .4, 4, 4) - .5))) * step(.5, .6, fbm(u + .6, v + .2, 3, 2)), l = .74 + a * .24 + f * .09 + trowel * .06 - crack * .14; return [.6 + f * .2 + trowel * .3 - crack * .08, 255 * l, 251 * l, 243 * l]; }, 3);
   const brick = surface(size / 2, (u, v) => { const b = blocks(u, v, 5, 10, .13), f = fbm(u, v, 16, 3), l = (.52 + b.tone * .26 + f * .2) * mix(.68, 1, b.edge); return [b.edge * .5 + f * .2, 236 * l, 184 * l, 138 * l]; }, 4);
@@ -31,7 +35,11 @@ function makeMaterials(size) {
   const wood = surface(size, (u, v) => { const p = Math.floor(v * 6), fy = v * 6 - p, e = step(.01, .05, Math.min(fy, 1 - fy)), g = fbm(u * .25 + p * .37, v * 3, 24, 3), l = (.5 + lattice[p * 31 & 4095] * .22 + g * .42) * mix(.35, 1, e); return [e * .7 + g * .4, 206 * l, 170 * l, 126 * l]; }, 4);
   const cloth = surface(size / 2, (u, v) => { const w = Math.sin(u * 6.283 * 60) * Math.sin(v * 6.283 * 60) * .5 + .5, f = fbm(u, v, 6, 4), l = .72 + f * .3 + w * .08; return [w * .3 + f, 255 * l, 250 * l, 240 * l]; }, 2);
   const metal = surface(size / 2, (u, v) => { const f = fbm(u, v, 5, 5), r = step(.52, .66, f), s = noise(u * 90, v * 6, 90); return [f * .4 + r * .3, mix(230, 132, r) - s * 20, mix(230, 82, r) - s * 20, mix(230, 50, r) - s * 20]; }, 3);
+  const ribs = surface(size / 2, (u, v) => { const w = (u * 10) % 1, h = step(.05, .2, w) * (1 - step(.55, .7, w)), f = fbm(u, v, 5, 5), rust = step(.7, .8, f + (1 - Math.min(v, 1 - v) * 9) * .06), l = .74 + h * .16 + f * .16; return [h, mix(255 * l, 150 * l, rust), mix(255 * l, 92 * l, rust), mix(255 * l, 58 * l, rust)]; }, 3);
+  const concrete = surface(size, (u, v) => { const a = fbm(u, v, 4, 5), f = fbm(u + .2, v + .6, 40, 3), seam = Math.min(u, 1 - u, v, 1 - v) < .006 ? 1 : 0, stain = step(.56, .74, fbm(u + .7, v + .3, 3, 4)), l = .66 + a * .2 + f * .14 - seam * .22 - stain * .12; return [.5 + f * .3 - seam * .4, 214 * l, 212 * l, 204 * l]; }, 2);
+  const rock = surface(size, (u, v) => { const a = fbm(u, v, 4, 6), b = Math.abs(fbm(u + .4, v * 1 + .2, 6, 5) - .5) * 2, band = Math.sin((v * 9 + a * 1.6) * 6.283) * .5 + .5, l = .5 + a * .34 + b * .2 + band * .08; return [a + b * .7, 255 * l, 232 * l, 214 * l]; }, 9);
   return {
+    ribs: std(ribs, { roughness: .62, metalness: .25 }), concrete: std(concrete), rock: std(rock),
     plaster: std(plaster), brick: std(brick, { alphaTest: .5, polygonOffset: true, polygonOffsetFactor: -1 }), sand: std(sand), stone: std(stone), wood: std(wood), cloth: std(cloth, { side: THREE.DoubleSide }), metal: std(metal, { metalness: .35, roughness: .6 }),
     dark: new THREE.MeshStandardMaterial({ color: 0x1b1713, roughness: .35, vertexColors: true }), leaf: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, envMapIntensity: .45, side: THREE.DoubleSide, vertexColors: true }),
   };
@@ -74,11 +82,11 @@ function facade(cx, cz, w, d, h, tint) {
   }
 }
 
-function archway({ x0, x1, z0, z1, lo, hi }, tint) {
+function archway({ x0, x1, z0, z1, lo, hi }, tint, mat) {
   const alongX = x1 - x0 > z1 - z0, span = alongX ? x1 - x0 : z1 - z0, thick = alongX ? z1 - z0 : x1 - x0, rise = Math.min(span / 2, hi - lo - .45), s = new THREE.Shape();
   s.moveTo(-span / 2, lo); for (let k = 0; k <= 20; k++) { const a = Math.PI * (1 - k / 20); s.lineTo(Math.cos(a) * span / 2, lo + Math.sin(a) * rise); } s.lineTo(span / 2, hi); s.lineTo(-span / 2, hi); s.closePath();
   const g = new THREE.ExtrudeGeometry(s, { depth: thick, bevelEnabled: false, curveSegments: 2 }); g.translate(0, 0, -thick / 2); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 4, uv.getY(i) / 4);
-  const x = (x0 + x1) / 2, z = (z0 + z1) / 2, ry = alongX ? 0 : Math.PI / 2; add('plaster', g, x, 0, z, tint, ry);
+  const x = (x0 + x1) / 2, z = (z0 + z1) / 2, ry = alongX ? 0 : Math.PI / 2; add(mat, g, x, 0, z, tint, ry);
   add('stone', box(span + .1, .22, thick + .22, 2), x, hi + .1, z, '#e8d3a8', ry);
   const n = Math.ceil(span / .42), P = k => { const a = Math.PI * k / n; return [-Math.cos(a) * (span / 2 + .12), lo + Math.sin(a) * (rise + .12)]; };
   for (const e of [-1, 1]) for (let k = 0; k < n; k++) { const [ax, ay] = P(k), [bx, by] = P(k + 1), c = (ax + bx) / 2, o = e * thick / 2; add('stone', box(Math.hypot(bx - ax, by - ay) * .97, .34, .1, 2), x + (alongX ? c : o), (ay + by) / 2, z + (alongX ? o : -c), k % 2 ? '#e2c898' : '#d6b987', ry, 0, Math.atan2(by - ay, bx - ax)); }
@@ -100,9 +108,11 @@ const barrel = (x, z, h, c) => { add('metal', new THREE.CylinderGeometry(.31, .3
 
 function cover([cx, cz, w, d, h, kind]) {
   const x = (cx + w / 2) * 2, z = (cz + d / 2) * 2, W = w * 2, D = d * 2;
+  if (kind === 'rock') { for (let i = 0; i < w; i++) boulder(cx * 2 + 1 + i * 2, h * .38, z, 1.18, ['#c4714c', '#b5623f'][i % 2], h * .62, 3); boulder(x + .7, .2, z + .8, .5, '#d08259'); }
+  if (kind === 'barrier') { const s = new THREE.Shape([[-.42, 0], [.42, 0], [.36, .28], [.16, .5], [.12, 1.05], [-.12, 1.05], [-.16, .5], [-.36, .28]].map(([a, b]) => new THREE.Vector2(a, b))), long = W > D, L = Math.max(W, D), n = L / 2; for (const row of [-.5, .5]) for (let k = 0; k < n; k++) { const g = new THREE.ExtrudeGeometry(s, { depth: 1.94, bevelEnabled: false }); g.translate(0, 0, -.97); const q = -L / 2 + 1 + k * 2; add('concrete', g, long ? x + q : x + row, 0, long ? z + row : z + q, k % 2 ? '#d8d4c6' : '#e8c45a', long ? Math.PI / 2 : 0); } }
   if (kind === 'crate') { const s = 1.78; crate(x, 0, z, s, rr(-.06, .06)); if (h > 2) crate(x + .1, s, z - .1, .92, rr(-.4, .4)); }
   if (kind === 'barrel') { for (let i = 0; i < w * 2; i++) for (let j = 0; j < 2; j++) if (i + j < 3 || rand() < .5) barrel(cx * 2 + .55 + i * .92, cz * 2 + .55 + j * .9, h, ['#4f7f8c', '#a5512f', '#7a8358'][Math.floor(rand() * 3)]); }
-  if (kind === 'sand') { const g = new THREE.CapsuleGeometry(.17, .42, 5, 12); for (let r = 0; r < 5; r++) for (const row of [-1, 0, 1]) for (let i = 0; i < W / .62 - (r % 2); i++) add('cloth', g, cx * 2 + .36 + i * .62 + (r % 2) * .31, .13 + r * .215, z + row * (.52 - r * .06), ['#cdb185', '#bda076', '#d6bd94'][Math.floor(rand() * 3)], rr(-.12, .12), 0, Math.PI / 2, [.82, 1, 1.35]); }
+  if (kind === 'sand') { const g = new THREE.CapsuleGeometry(.17, .42, 3, 8); for (let r = 0; r < 5; r++) for (const row of [-1, 0, 1]) for (let i = 0; i < W / .62 - (r % 2); i++) add('cloth', g, cx * 2 + .36 + i * .62 + (r % 2) * .31, .13 + r * .215, z + row * (.52 - r * .06), ['#cdb185', '#bda076', '#d6bd94'][Math.floor(rand() * 3)], rr(-.12, .12), 0, Math.PI / 2, [.82, 1, 1.35]); }
   if (kind === 'palm') { add('stone', box(1.96, h, 1.96, 2), x, h / 2, z, '#ead6b0'); add('sand', box(1.6, .04, 1.6, 4), x, h + .01, z, '#a98f68'); palm(x, z, h - .1, 5); }
   if (kind === 'stall') {
     add('wood', box(W - .3, .08, D - .3, 1.6), x, 1, z, '#c39a66'); add('cloth', box(W - .4, .96, D - .4, 2), x, .48, z, '#8d3f2e');
@@ -113,31 +123,59 @@ function cover([cx, cz, w, d, h, kind]) {
   }
 }
 
-export function buildTown(scene, renderer, low) {
+// ---------- other building kinds ----------
+const PAINT = ['#b5482f', '#2f6f8f', '#c9962f', '#4c7a53'];
+function container(x, z, W, D, y, h, c) {
+  const tint = PAINT[c % 4], long = W >= D; add('ribs', box(W - .08, h - .12, D - .08, 2.4), x, y + h / 2, z, tint); for (const a of [-1, 1]) for (const b of [-1, 1]) add('metal', box(.14, h, .14, 1), x + a * (W / 2 - .07), y + h / 2, z + b * (D / 2 - .07), tint);
+  for (const q of [.07, h - .07]) { for (const b of [-1, 1]) { add('metal', box(W, .14, .1, 2), x, y + q, z + b * (D / 2 - .05), tint); add('metal', box(.1, .14, D, 2), x + b * (W / 2 - .05), y + q, z, tint); } }
+  for (const s of [-.55, -.2, .2, .55]) add('metal', new THREE.CylinderGeometry(.022, .022, h - .3, 6), long ? x + W / 2 + .02 : x + s, y + h / 2, long ? z + s : z + D / 2 + .02, '#c9ccc8');
+  add('concrete', box(long ? 1.5 : .02, .5, long ? .02 : 1.5, 3), long ? x : x + W / 2, y + h * .68, long ? z + D / 2 : z, '#f2efe4');
+}
+function shed(x, z, W, D, h, c) {
+  const tint = ['#9fb0b3', '#8a9a86', '#b3a488'][c % 3]; add('ribs', box(W, h, D, 3), x, h / 2, z, tint); add('concrete', box(W + .12, 1, D + .12, 3), x, .5, z, '#c9c5b8'); add('metal', box(W + .3, .3, D + .3, 2), x, h, z, '#5d686a'); add('concrete', box(W - .2, .1, D - .2, 4), x, h + .16, z, '#8f8d85');
+  for (const [nx, nz, len, fx, fz] of [[0, 1, W, x, z + D / 2], [0, -1, W, x, z - D / 2], [1, 0, D, x + W / 2, z], [-1, 0, D, x - W / 2, z]]) { const ry = Math.atan2(nx, nz), n = Math.max(1, Math.floor(len / 5)); for (let k = 0; k < n; k++) { const t = -len / 2 + (k + .5) * len / n, px = fx + nz * t, pz = fz - nx * t; if (!openAt(px + nx, pz + nz)) continue; const o = q => [px + nx * q, pz + nz * q]; add('dark', box(2.4, .8, .06), o(.02)[0], h - 1.1, o(.02)[1], '#ffffff', ry); for (const m of [-.8, 0, .8]) add('metal', box(.06, .84, .06, 1), o(.06)[0] + nz * m, h - 1.1, o(.06)[1] - nx * m, '#c8ccc6', ry); if (rand() < .5) { const [a, b] = o(.05); add('ribs', box(3, 3, .1, 1.4, true), a, 1.5, b, PAINT[k % 4], ry); add('metal', box(3.3, .22, .2, 1), a, 3.1, b, '#e0b43a', ry); } else { const [a, b] = o(.2); add('metal', new THREE.CylinderGeometry(.09, .09, h - .4, 8), a, h / 2, b, '#707a78'); } } }
+}
+function rampart(x, z, W, D, h, c) {
+  const tint = ['#d99a72', '#c98660'][c % 2]; add('stone', box(W, h, D, 2.6), x, h / 2, z, tint); add('stone', box(W + .24, .3, D + .24, 2.6), x, h - .75, z, tint); add('stone', box(W + .16, .7, D + .16, 2.6), x, .35, z, '#b87752');
+  if (h > 4) { const m = (px, pz) => add('stone', box(.72, .75, .72, 2), px, h + .37, pz, tint); for (let t = -W / 2 + .36; t <= W / 2 - .3; t += 1.32) for (const s of [-1, 1]) m(x + t, z + s * (D / 2 - .36)); for (let t = -D / 2 + 1.68; t <= D / 2 - 1; t += 1.32) for (const s of [-1, 1]) m(x + s * (W / 2 - .36), z + t); }
+  for (const [nx, nz, len, fx, fz] of [[0, 1, W, x, z + D / 2], [0, -1, W, x, z - D / 2], [1, 0, D, x + W / 2, z], [-1, 0, D, x - W / 2, z]]) for (let t = -len / 2 + 3; t < len / 2 - 1; t += 6) { const px = fx + nz * t, pz = fz - nx * t; if (!openAt(px + nx, pz + nz)) continue; const ry = Math.atan2(nx, nz); if (rand() < .5) add('dark', box(.24, 1.1, .05), px + nx * .01, Math.min(h - 1.4, 2.9), pz + nz * .01, '#ffffff', ry); else { add('cloth', box(1.1, 1.9, .03, 2), px + nx * .05, Math.min(h - 1.3, 2.7), pz + nz * .05, ['#9c2f24', '#d9a03a'][Math.floor(rand() * 2)], ry); add('wood', box(1.4, .07, .07, 1), px + nx * .07, Math.min(h - 1.3, 2.7) + .98, pz + nz * .07, '#6b452a', ry); } }
+}
+const boulder = (x, y, z, r, tint, sy = 1, fine = 2) => { let g = new THREE.IcosahedronGeometry(1, fine); g.deleteAttribute('uv'); g.deleteAttribute('normal'); g = mergeVertices(g); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); const p = g.attributes.position, q = rand() * 50; for (let i = 0; i < p.count; i++) { const a = p.getX(i), b = p.getY(i), c = p.getZ(i), n = .78 + noise(a * 1.7 + q + 9, b * 1.7 + c * 1.3 + 9, 64) * .34 + noise(a * 4 + q + 20, (b + c) * 4 + 20, 64) * .12; p.setXYZ(i, a * n, b * n, c * n); g.attributes.uv.setXY(i, (a + c * .7) * r / 5, (b + c * .3) * r / 5); } g.computeVertexNormals(); add('rock', g, x, y, z, tint, 0, 0, 0, [r, r * sy, r]); };
+function cliff(x, z, W, D, h) { const along = W > D, len = along ? W : D, out = along ? Math.sign(z - 32) : Math.sign(x - 42); add('rock', box(W, h, D, 7), x, h / 2, z, '#c4714c'); for (let t = -len / 2; t <= len / 2; t += 2.6) for (const [y, r] of [[1.2, 2.2], [4.4, 2.9], [7.6, 3.4]]) { const o = out * (r * 1.02 - .95 + rr(0, .5)); boulder(along ? x + t + rr(-.6, .6) : x + o, y, along ? z + o : z + t + rr(-.6, .6), r, ['#c4714c', '#b5623f', '#d08259'][Math.floor(rand() * 3)], 1.05); } }
+
+const THEMES = {
+  town: { sunUp: 43, sunAt: 38, haze: 3.2, blue: 1.1, fog: 0xe3cda6, far: 330, light: 0xffe2b4, power: 3.6, sky: 1, ground: ['sand', '#f4dfba'], floor: ['stone', '#efdcb6'], tint: PLASTER, dust: [.86, .7, .47] },
+  port: { sunUp: 34, sunAt: -40, haze: 7, blue: 1.6, fog: 0xc3d0d4, far: 260, light: 0xfff0dc, power: 3.1, sky: 1, ground: ['concrete', '#c9c8c0'], floor: ['concrete', '#a9aba6'], tint: PLASTER, dust: [.78, .83, .85] },
+  fort: { sunUp: 36, sunAt: 58, haze: 5, blue: 2.4, fog: 0xdf9a70, far: 300, light: 0xffb070, power: 4.2, sky: 1, ground: ['sand', '#d9966a'], floor: ['stone', '#d79f78'], tint: ['#d99a72', '#c98660', '#e0a884'], dust: [.8, .47, .3] },
+};
+export function buildTown(root, renderer, low) {
+  seed = 7; const scene = new THREE.Group(), th = THEMES[M.MAP.theme], kind = M.MAP.theme; root.add(scene);
   const LX = M.GW * 2, LZ = M.GD * 2, mats = makeMaterials(low ? 256 : 512);
   // Sky and light
-  const sky = new Sky(), dir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(47), THREE.MathUtils.degToRad(38)), u = sky.material.uniforms; sky.scale.setScalar(900); u.turbidity.value = 3.2; u.rayleigh.value = 1.1; u.mieCoefficient.value = .004; u.mieDirectionalG.value = .8; u.sunPosition.value.copy(dir);
+  const sky = new Sky(), dir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - th.sunUp), THREE.MathUtils.degToRad(th.sunAt)), u = sky.material.uniforms; sky.scale.setScalar(900); u.turbidity.value = th.haze; u.rayleigh.value = th.blue; u.mieCoefficient.value = .004; u.mieDirectionalG.value = .8; u.sunPosition.value.copy(dir);
   const es = new THREE.Scene(); es.add(sky); const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 24), new THREE.MeshBasicMaterial({ color: 0x9a7b54 })); ground.rotation.x = -Math.PI / 2; ground.position.y = -3; es.add(ground);
-  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, 0, .1, 1000).texture; pm.dispose(); scene.add(sky);
-  scene.fog = new THREE.Fog(0xe3cda6, 70, 330);
-  const sun = new THREE.DirectionalLight(0xffe2b4, 3.6); sun.position.set(LX / 2 + dir.x * 90, dir.y * 90, LZ / 2 + dir.z * 90); sun.target.position.set(LX / 2, 0, LZ / 2); scene.add(sun, sun.target);
+  const pm = new THREE.PMREMGenerator(renderer); const env = pm.fromScene(es, 0, .1, 1000); root.environment = env.texture; pm.dispose(); scene.add(sky);
+  root.fog = new THREE.Fog(th.fog, 70, th.far);
+  const sun = new THREE.DirectionalLight(th.light, th.power); sun.position.set(LX / 2 + dir.x * 90, dir.y * 90, LZ / 2 + dir.z * 90); sun.target.position.set(LX / 2, 0, LZ / 2); scene.add(sun, sun.target);
   sun.castShadow = true; sun.shadow.mapSize.setScalar(low ? 2048 : 4096); sun.shadow.bias = -.0004; sun.shadow.normalBias = .05; Object.assign(sun.shadow.camera, { left: -54, right: 54, top: 46, bottom: -46, near: 20, far: 170 });
 
   // Ground: sand everywhere, worn paving in the spawn squares and the middle
   const flat = (w, d, tile) => { const g = new THREE.PlaneGeometry(w, d), uv = g.attributes.uv; for (let i = 0; i < 4; i++) uv.setXY(i, uv.getX(i) * w / tile, uv.getY(i) * d / tile); return g; };
-  add('sand', flat(700, 700, 6), LX / 2, -.02, LZ / 2, '#f4dfba', 0, -Math.PI / 2);
-  for (const [x, z, w, d] of [[15, 7, 12, 12], [2, 4, 6, 5], [9, 17, 24, 2], [15, 22, 12, 4]]) add('stone', flat(w * 2, d * 2, 5), (x + w / 2) * 2, 0, (z + d / 2) * 2, '#efdcb6', 0, -Math.PI / 2);
+  add(th.ground[0], flat(700, 700, 6), LX / 2, -.02, LZ / 2, th.ground[1], 0, -Math.PI / 2);
+  for (const [x, z, w, d] of { town: [[15, 7, 12, 12], [2, 4, 6, 5], [9, 17, 24, 2], [15, 22, 12, 4]], port: [[13, 9, 16, 14], [1, 15, 40, 2]], fort: [[15, 10, 12, 11], [19, 21, 4, 5], [19, 6, 4, 4]] }[kind]) add(th.floor[0], flat(w * 2, d * 2, 5), (x + w / 2) * 2, 0, (z + d / 2) * 2, th.floor[1], 0, -Math.PI / 2);
 
-  for (const [cx, cz, w, d, h, c] of M.BUILDINGS) {
+  for (const [cx, cz, w, d, h, c, k] of M.BUILDINGS) {
     const x = (cx + w / 2) * 2, z = (cz + d / 2) * 2, W = w * 2, D = d * 2, tint = PLASTER[c];
+    if (k === 'box') { for (let y = 0; y < h - .5; y += 2.6) container(x + (y ? .12 : 0), z, W, D, y, 2.6, c + (y ? 1 : 0)); continue; } if (k === 'shed') { shed(x, z, W, D, h, c); continue; } if (k === 'wall') { rampart(x, z, W, D, h, c); continue; } if (k === 'cliff') { cliff(x, z, W, D, h); continue; }
     add('plaster', box(W, h, D), x, h / 2, z, tint); add('stone', box(W + .1, .5, D + .1, 2.4), x, .25, z, '#d9bf90');
     add('plaster', box(W + .24, .3, D + .24), x, h + .1, z, tint); add('plaster', box(W - .5, .06, D - .5), x, h + .26, z, '#c9ab7a'); facade(x, z, W, D, h, tint);
     if (h >= 6 && w > 3) { add('plaster', box(W * .5, 2.4, D * .55), x - W * .15, h + 1.2, z, PLASTER[(c + 1) % 3]); if (rand() < .6) add('metal', new THREE.CylinderGeometry(.6, .6, 1.2, 16), x + W * .28, h + .8, z + D * .2, '#8fa0a0'); }
   }
-  M.SLABS.forEach((s, k) => archway(s, PLASTER[M.ARCHES[k][6]]));
-  for (const [cx, cz, w, d, h] of M.PLATFORMS) add('stone', box(w * 2, h, d * 2, 3), (cx + w / 2) * 2, h / 2, (cz + d / 2) * 2, '#efdcb8');
+  M.SLABS.forEach((s, k) => archway(s, th.tint[M.ARCHES[k][6]], kind === 'fort' ? 'stone' : 'plaster'));
+  for (const [cx, cz, w, d, h] of M.PLATFORMS) add('stone', box(w * 2, h, d * 2, 3), (cx + w / 2) * 2, h / 2, (cz + d / 2) * 2, { town: '#efdcb8', port: '#b9b6aa', fort: '#cf946c' }[kind]);
   M.COVER.forEach(cover); M.PALMS.forEach(([x, z]) => palm(x * 2, z * 2, 0, rr(7, 9.5)));
 
+  if (kind === 'town') {
   // Lines strung across the streets
   const line = (a, b, sag, flags) => { const mid = a.clone().lerp(b, .5); mid.y -= sag; const cv = new THREE.QuadraticBezierCurve3(a, mid, b); add('dark', new THREE.TubeGeometry(cv, 16, .014, 4), 0, 0, 0); if (flags) for (let k = 1; k < 12; k++) { const p = cv.getPoint(k / 12), g = box(.42, .55, .012, 1); add('cloth', g, p.x, p.y - .28, p.z, ['#b4472f', '#e9d9b4', '#3f7480', '#cf9434'][k % 4], Math.atan2(b.x - a.x, b.z - a.z) + Math.PI / 2, rr(-.15, .15)); } };
   line(V(30, 5, 26), V(38, 4.7, 27), .5, 1); line(V(46, 4.7, 28), V(54, 5.3, 27), .5, 1); line(V(30, 5, 42), V(54, 6, 43), .9, 1); line(V(2, 5, 40), V(18, 5, 41), .6, 1); line(V(66, 6, 42), V(82, 5, 43), .6, 1); line(V(2, 5.6, 31), V(18, 6, 30), .5); line(V(66, 5.5, 32), V(82, 6, 30), .5); line(V(26, 5.2, 12), V(56, 4.8, 13), 1.1);
@@ -145,7 +183,16 @@ export function buildTown(scene, renderer, low) {
   // Rooftops, domes and a tower beyond the walls
   for (let k = 0; k < 54; k++) { const a = k / 54 * 6.283 + rr(-.05, .05), r = rr(56, 104), x = LX / 2 + Math.cos(a) * r * 1.12, z = LZ / 2 + Math.sin(a) * r * .98, w = rr(8, 15), h = rr(5, 12); if (x > -8 && x < LX + 8 && z > -8 && z < LZ + 8) continue; add('plaster', box(w, h, rr(8, 14)), x, h / 2, z, PLASTER[k % 3], rr(-.2, .2)); add('plaster', box(w * .5, 2.6, 5), x, h + 1.3, z, PLASTER[(k + 1) % 3]); for (let q = -1; q < 2; q++) add('dark', box(.9, 1.2, 15), x + q * w * .28, h * .62, z); if (k % 9 === 4) { add('plaster', new THREE.SphereGeometry(w * .34, 24, 12, 0, 6.3, 0, 1.6), x, h, z, '#d8cfae'); } }
   const tx = LX / 2 + 16, tz = -30; add('plaster', new THREE.CylinderGeometry(2.3, 2.9, 24, 20), tx, 12, tz, '#ecd9b2'); add('stone', new THREE.CylinderGeometry(3.3, 2.7, 1, 20), tx, 24, tz); add('plaster', new THREE.CylinderGeometry(1.7, 1.8, 5, 16), tx, 27, tz, '#ecd9b2'); add('metal', new THREE.SphereGeometry(1.9, 20, 12, 0, 6.3, 0, 1.6), tx, 29.4, tz, '#7fa39b');
-  for (let k = 0; k < 26; k++) { const a = k / 26 * 6.283, r = rr(230, 290); add('sand', new THREE.SphereGeometry(rr(34, 60), 14, 8), LX / 2 + Math.cos(a) * r, -14, LZ / 2 + Math.sin(a) * r, '#d8b888', 0, 0, 0, [1.6, rr(.5, .85), 1]); }
+  }
+  if (kind === 'port') {
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(700, 300), new THREE.MeshStandardMaterial({ color: 0x2f5963, roughness: .18, metalness: .1 })); sea.rotation.x = -Math.PI / 2; sea.position.set(LX / 2, .02, -164); scene.add(sea);
+    for (const cx of [4, 46, 84]) { const c = '#d9812f', z = -12; for (const a of [-5, 5]) for (const b of [-6, 6]) add('concrete', box(.9, 26, .9, 2), cx + a, 13, z + b, c); for (const b of [-6, 6]) add('concrete', box(11, 1, 1, 2), cx, 25.5, z + b, c); for (const a of [-2, 2]) add('concrete', box(.8, 1.1, 58, 2), cx + a, 27, z - 12, c); add('concrete', box(5, 3, 4, 2), cx, 24, z + 4, '#e8e4d6'); add('concrete', box(.6, 13, .6, 2), cx, 33, z, c); for (const s of [-1, 1]) add('concrete', box(.14, .14, 32, 1), cx, 33, z - s * 14, '#444', 0, s * .42); }
+    add('metal', box(110, 11, 18, 5), LX / 2 + 10, 3, -52, '#7a2f28'); add('metal', box(110, 1, 18.4, 5), LX / 2 + 10, 8.4, -52, '#e6e2d6'); add('concrete', box(9, 16, 16, 4), LX / 2 + 56, 16, -52, '#e6e2d6'); for (let i = 0; i < 14; i++) for (let j = 0; j < 4; j++) if (rand() < .85) container(LX / 2 - 38 + i * 6.3, -52, 6, 12, 9 + j * 2.6, 2.6, Math.floor(rand() * 4));
+    for (let k = 0; k < 60; k++) { const s = k % 3, x = s === 0 ? rr(-46, -8) : s === 1 ? rr(LX + 8, LX + 46) : rr(-20, LX + 20), z = s === 2 ? rr(LZ + 8, LZ + 44) : rr(-2, LZ + 20); for (let j = 0; j < 1 + rand() * 4; j++) container(x, z, 6, 2.4, j * 2.6, 2.6, Math.floor(rand() * 4)); }
+    for (const [x, z] of [[14, 2.4], [70, 2.4], [2.4, 32], [81.6, 32], [30, 61.6], [56, 61.6]]) { add('metal', new THREE.CylinderGeometry(.1, .14, 11, 8), x, 5.5, z, '#8a9290'); add('metal', box(1.6, .3, .5, 1), x, 11, z, '#e8e4d6'); }
+  }
+  if (kind === 'fort') for (let k = 0; k < 34; k++) { const a = k / 34 * 6.283 + rr(-.06, .06), r = rr(86, 190), w = rr(12, 26), h = rr(18, 52), x = LX / 2 + Math.cos(a) * r, z = LZ / 2 + Math.sin(a) * r; for (let j = 0; j < 3; j++) boulder(x + rr(-6, 6), h * (.1 + j * .3), z + rr(-6, 6), w * (1.05 - j * .13), ['#c4714c', '#b5623f', '#d08259'][j], h / w * .36); }
+  if (kind !== 'port') for (let k = 0; k < 26; k++) { const a = k / 26 * 6.283, r = rr(230, 290); add('sand', new THREE.SphereGeometry(rr(34, 60), 14, 8), LX / 2 + Math.cos(a) * r, -14, LZ / 2 + Math.sin(a) * r, kind === 'fort' ? '#b5623f' : '#d8b888', 0, 0, 0, [1.6, rr(.5, .85), 1]); }
 
   // Soft contact shade where walls meet the ground
   const sp = [], su = [], quad = (a, b, c, d) => { sp.push(...a, ...b, ...c, ...a, ...c, ...d); su.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1); }, reach = .85;
@@ -158,5 +205,8 @@ export function buildTown(scene, renderer, low) {
   for (const s of M.SITES) { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); g.strokeStyle = g.fillStyle = '#b5281c'; g.lineWidth = 16; g.beginPath(); g.arc(128, 128, 104, 0, 7); g.stroke(); g.font = '900 150px Impact, "Arial Black", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s.name, 128, 138); g.globalCompositeOperation = 'destination-out'; for (let k = 0; k < 900; k++) { g.globalAlpha = Math.random() * .8; g.fillRect(Math.random() * 256, Math.random() * 256, 3 + Math.random() * 5, 2); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const x = (s.x + s.w / 2) * 2, z = (s.z + s.d / 2) * 2, m = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, roughness: 1 })); m.rotation.x = -Math.PI / 2; m.position.set(x, M.heightAt(x, z) + .012, z); m.receiveShadow = true; scene.add(m); }
 
   for (const [k, list] of Object.entries(bins)) { const m = new THREE.Mesh(mergeGeometries(list), mats[k]); m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); delete bins[k]; }
-  return { sun, mats };
+  // Storm light: a sky-coloured shell that fades in while a storm passes
+  const veil = new THREE.Mesh(new THREE.SphereGeometry(360, 20, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(...th.dust), side: THREE.BackSide, transparent: true, opacity: 0, depthWrite: false, fog: false })); veil.position.set(LX / 2, 0, LZ / 2); veil.visible = false; scene.add(veil);
+  const clear = new THREE.Color(th.fog), thick = new THREE.Color(...th.dust);
+  return { sun, dust: th.dust, map: M.MAP, storm(k) { veil.visible = k > .01; veil.material.opacity = k; root.fog.color.copy(clear).lerp(thick, k); root.fog.near = 70 * (1 - k) + 1; root.fog.far = th.far * (1 - k) ** 2 + 24; sun.intensity = th.power * (1 - k * .75); }, dispose() { root.remove(scene); scene.traverse(o => { if (o.geometry) o.geometry.dispose(); }); env.dispose(); sun.shadow.map?.dispose(); } };
 }

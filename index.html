@@ -3,25 +3,26 @@
 <head>
 <meta charset="utf-8">
 <title>Dustline</title>
-<meta name="claude:search" content="A realistic first and third person team shooter set in a sunny desert town, in the style of Counter-Strike. Players fight computer-controlled soldiers in bomb defusal, team deathmatch, gun game and co-op waves, and pick up weapons around the map. Works with keyboard and mouse or touch controls.">
+<meta name="claude:search" content="A realistic first and third person team shooter with three maps: a desert town, a harbor and a canyon fort. Up to 16 fighters play bomb defusal, team deathmatch, gun game, co-op waves, hold the point, last standing and outbreak, and pick up weapons around the map. Works with keyboard and mouse or touch controls.">
 <meta name="viewport" content="viewport-fit=cover,width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;800&family=Barlow:wght@500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=2">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./map.js":"./map.js?v=2","./sim.js":"./sim.js?v=2","./town.js":"./town.js?v=2","./guns.js":"./guns.js?v=2","./soldier.js":"./soldier.js?v=2","./fx.js":"./fx.js?v=2","./net.js":"./net.js?v=2"}}</script>
+<link rel="stylesheet" href="style.css?v=3">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./map.js":"./map.js?v=3","./maps.js":"./maps.js?v=3","./sim.js":"./sim.js?v=3","./town.js":"./town.js?v=3","./guns.js":"./guns.js?v=3","./soldier.js":"./soldier.js?v=3","./fx.js":"./fx.js?v=3","./net.js":"./net.js?v=3"}}</script>
 </head>
 <body>
 <canvas id="view" aria-label="Game view"></canvas>
 
 <div id="hud" hidden>
-  <div id="tags"></div>
+  <div id="tags"></div><div id="pings"></div><div id="mark" hidden></div>
   <div id="scope" hidden></div><div id="pain"></div><div id="from"><i></i></div>
   <div id="cross"><i></i><i></i><i></i><i></i></div><div id="hit"><i></i><i></i></div>
   <div id="top"><div class="us"><span id="pipsUs"></span><b id="scoreUs">0</b></div><b id="clock">0:00</b><div class="them"><b id="scoreThem">0</b><span id="pipsThem"></span></div></div>
-  <div id="goal"></div>
+  <div id="goal"></div><div id="sky" hidden></div>
   <canvas id="radar" width="252" height="192" aria-label="Map"></canvas>
   <div id="feed" aria-live="polite"></div>
   <div id="banner" hidden><strong></strong><span></span></div>
+  <div id="medal"></div><div id="streak"></div>
   <div id="prompt" hidden></div>
   <div id="work" hidden><span></span><div><i></i></div></div>
   <div id="vitals"><div><b id="hpn">100</b><span class="bar"><i id="hp"></i></span></div><div id="arm"><b id="arn">0</b><span class="bar"><i id="ar"></i></span></div></div>
@@ -35,16 +36,16 @@
     <button id="tDuck" aria-label="Crouch"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="l" d="M5 5l7 7 7-7"/><path class="l" d="M4 19h16"/></svg></button>
     <button id="tLoad" aria-label="Reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="l" d="M19.500 12a7.500 7.500 0 1 1-2.500-5.600"/><path d="M20.500 2.500v6.500h-6.500z"/></svg></button>
     <button id="tNade" aria-label="Grenade"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="15" r="6.500"/><path d="M9 5.500h4v3H9z"/><path class="l" d="M13 6h4l2.500 5"/></svg></button>
-    <button id="tUse">Use</button><button id="tView">View</button><button id="tPause">Menu</button>
+    <button id="tUse">Use</button><button id="tMark">Mark</button><button id="tView">View</button><button id="tPause">Menu</button>
   </div>
 </div>
 
 <main id="menu">
   <h1>Dustline</h1>
   <div id="modes" role="radiogroup" aria-label="Mode"></div>
-  <div class="row"><span>Fights</span><div id="styles" class="seg" role="radiogroup" aria-label="Fight style"></div></div>
-  <div class="row"><span>Enemies</span><div id="levels" class="seg" role="radiogroup" aria-label="Enemy skill"></div></div>
   <p id="note"></p>
+  <div class="picks"><label>Map<select id="m-map"></select></label><label>Teams<select id="m-size"></select></label><label>Fights<select id="m-style"></select></label><label>Bots<select id="m-level"></select></label><label>Twist<select id="m-twist"></select></label></div>
+  <p id="note2"></p>
   <div class="acts"><button id="play" class="go" disabled>Loading town</button><button id="friends" disabled>Play with friends</button></div>
   <p id="record"></p>
 </main>
@@ -59,7 +60,7 @@
   <div id="inside" hidden>
     <div class="codeRow"><b id="code"></b><button id="copy">Copy invite link</button></div>
     <div class="cols"><div><ul id="crew"></ul><div id="sideRow"><span>Your team</span><div class="seg" role="radiogroup" aria-label="Your team"><button id="side0" role="radio">Orange</button><button id="side1" role="radio">Blue</button></div></div></div>
-    <div><label for="rMode">Mode</label><select id="rMode"></select><label for="rStyle">Fights</label><select id="rStyle"></select><label for="rLevel">Bots</label><select id="rLevel"></select></div></div>
+    <div class="picks"><label>Mode<select id="r-mode"></select></label><label>Map<select id="r-map"></select></label><label>Teams<select id="r-size"></select></label><label>Fights<select id="r-style"></select></label><label>Bots<select id="r-level"></select></label><label>Twist<select id="r-twist"></select></label><p id="rNote"></p></div></div>
     <button id="begin" class="go">Start match</button>
   </div>
   <p id="roomNote" aria-live="polite"></p><button id="leave" class="plain">Main menu</button>
@@ -83,9 +84,9 @@
 
 <section id="board" class="sheet" hidden>
   <h2 id="boardTitle">Scores</h2><p id="boardText"></p>
-  <div class="scroll"><table><thead><tr><th>Player</th><th>Kills</th><th>Deaths</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div class="scroll"><table><thead><tr><th>Player</th><th>Kills</th><th>Deaths</th><th>Points</th></tr></thead><tbody id="rows"></tbody></table></div>
   <p id="waiting" hidden>Waiting for the host to go back to the room.</p><div id="after" hidden><button id="again" class="go">Play again</button><button id="home" class="plain">Main menu</button></div>
 </section>
-<script type="module" src="main.js?v=2"></script>
+<script type="module" src="main.js?v=3"></script>
 </body>
 </html>
