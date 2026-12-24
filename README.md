@@ -12,6 +12,8 @@ There is no build step: serve this folder with any static web server and open `i
 | `town.js`, `guns.js`, `soldier.js`, `fx.js` | Graphics and sound. |
 | `main.js` | Menus, input, camera and HUD. |
 
+When you change any file, raise every `?v=` number in `index.html` so that browsers fetch the new files together.
+
 ## Credits
 
 - [three.js](https://threejs.org) and [PeerJS](https://peerjs.com), both MIT licensed.
