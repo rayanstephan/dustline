@@ -11,6 +11,7 @@ There is no build step: serve this folder with any static web server and open `i
 | `sim.js` | Rules: movement, guns, pickups, bots, modes, fight styles, twists, kill streaks and storms. |
 | `net.js` | Private rooms over PeerJS. The host's browser runs the match. |
 | `town.js`, `guns.js`, `soldier.js`, `fx.js` | Graphics and sound. |
+| `surfaces/` | Photo textures. `name-size.webp` is the picture and `name-n-size.webp` its normal map. The `PHOTOS` table in `town.js` sets how each one is used. |
 | `main.js` | Menus, input, camera and HUD. |
 
 When you change any file, raise every `?v=` number in `index.html` so that browsers fetch the new files together.
@@ -19,3 +20,4 @@ When you change any file, raise every `?v=` number in `index.html` so that brows
 
 - [three.js](https://threejs.org) and [PeerJS](https://peerjs.com), both MIT licensed.
 - Soldier model and motion: "Vanguard" from Adobe Mixamo, taken from the three.js examples.
+- Surface photos: [Poly Haven](https://polyhaven.com/textures), CC0. Used: rough_plaster_broken, medieval_blocks_05, gravelly_sand, sandstone_blocks_04, sandstone_blocks_05, cobblestone_floor_08, concrete_floor_02, concrete_wall_008, brown_planks_03, hessian_230, rusty_metal_02, container_side, cliff_side.

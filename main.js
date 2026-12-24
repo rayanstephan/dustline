@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import * as M from './map.js';
 import { MAPS } from './maps.js';
 import { Sim, GUNS, MODES, STYLES, TWISTS, LADDER, eyeHeight, blankInput } from './sim.js';
-import { buildTown } from './town.js';
+import { buildTown, surfacesReady } from './town.js';
 import { makeLoot, makeNade, makeBomb } from './guns.js';
 import { loadSoldier, Soldier, ViewModel } from './soldier.js';
 import { Effects, Sound, curtain } from './fx.js';
@@ -38,7 +38,7 @@ function choices(el, list, key, after) {
 const words = { mode: MODES, style: STYLES, map: MAPS, twist: TWISTS }, named = o => Object.entries(o).map(([k, v]) => [k, v.name]);
 const LISTS = { mode: named(MODES), map: named(MAPS), size: [[5, '5 against 5'], [8, '8 against 8']], style: named(STYLES), level: [[0, 'Easy'], [1, 'Normal'], [2, 'Hard']], twist: named(TWISTS) };
 const note = () => { $('note').textContent = MODES[opt.mode].about; $('note2').textContent = `${MAPS[opt.map].name}: ${MAPS[opt.map].about}`; };
-const menuMap = () => { note(); if (state !== 'menu' || M.MAP === MAPS[opt.map]) return; $('play').disabled = true; $('play').textContent = 'Loading map'; setTimeout(() => { if (state === 'menu') { M.loadMap(opt.map); scenery(); } $('play').disabled = false; $('play').textContent = 'Play'; }, 40); };
+const menuMap = () => { note(); if (state !== 'menu' || M.MAP === MAPS[opt.map]) return; $('play').disabled = true; $('play').textContent = 'Loading map'; setTimeout(async () => { if (state === 'menu') { M.loadMap(opt.map); scenery(); await surfacesReady(); } $('play').disabled = false; $('play').textContent = 'Play'; }, 40); };
 // The same settings appear in the menu and in a room, and both change the same options
 function selects(prefix, after) { for (const [key, list] of Object.entries(LISTS)) { const el = $(prefix + key); if (!el) continue; el.replaceChildren(...list.map(([v, n]) => { const o = document.createElement('option'); o.value = v; o.textContent = n; return o; })); el.value = opt[key]; el.onchange = () => { opt[key] = typeof opt[key] === 'number' ? +el.value : el.value; save(); after(); }; } }
 const modeButtons = () => choices('modes', LISTS.mode, 'mode', note);
@@ -287,7 +287,7 @@ const invited = cleanCode(location.hash);
 window.dustline = { get room() { return room; }, get state() { return state; }, hold: false, tick, start, get sim() { return sim; }, get me() { return me; }, input: () => input, aim: (y, p) => { yaw = y; pitch = p; }, view: v => { third = v; }, cam, renderer, opt, keys, scene, bodies: () => bodies, arms: () => arms, free: (x, y, z, ry, rx, f = 62) => { cam.position.set(x, y, z); cam.rotation.set(rx, ry, 0, 'YXZ'); setFov(f); cam.updateMatrixWorld(); renderer.clear(); renderer.render(scene, cam); } };
 (async () => {
   try {
-    await new Promise(r => setTimeout(r, 30)); M.loadMap(opt.map); scenery(); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); resize(); $('play').textContent = 'Loading soldiers'; await loadSoldier();
+    await new Promise(r => setTimeout(r, 30)); M.loadMap(opt.map); scenery(); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); resize(); $('play').textContent = 'Loading soldiers'; await Promise.all([loadSoldier(), surfacesReady()]);
     state = 'menu'; record(); menuMap(); $('play').disabled = $('friends').disabled = false; $('play').textContent = 'Play'; if (invited.length === 6) { lobby(); $('joinCode').value = invited; say('You were invited. Type a name, then press Join.'); } requestAnimationFrame(loop);
   } catch (err) { console.error(err); $('play').textContent = 'Could not load'; $('note').textContent = 'The game could not start. Check your connection, then reload the page.'; }
 })();

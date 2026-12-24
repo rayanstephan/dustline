@@ -6,20 +6,32 @@ import * as M from './map.js';
 
 let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647, rr = (a, b) => a + rand() * (b - a);
 
-// ---------- textures made in code: a height field gives both the colour and the bumps ----------
+// ---------- noise, used for the shading and to vary the shapes ----------
 const lattice = Array.from({ length: 4096 }, rand);
 function noise(x, y, p) { const xi = Math.floor(x), yi = Math.floor(y), a = x - xi, b = y - yi, u = a * a * (3 - 2 * a), v = b * b * (3 - 2 * b), g = (i, j) => lattice[(((i % p + p) % p) * 57 + ((j % p + p) % p) * 131) & 4095]; return (g(xi, yi) * (1 - u) + g(xi + 1, yi) * u) * (1 - v) + (g(xi, yi + 1) * (1 - u) + g(xi + 1, yi + 1) * u) * v; }
 const fbm = (x, y, p, o = 4) => { let s = 0, a = .5, t = 0; for (let k = 0; k < o; k++) { s += noise(x * p, y * p, p) * a; t += a; a *= .5; p *= 2; } return s / t; };
-function surface(size, fn, bump) {
-  const hs = new Float32Array(size * size), mk = () => { const c = document.createElement('canvas'); c.width = c.height = size; return c; }, c = mk(), n = mk(), cg = c.getContext('2d'), ng = n.getContext('2d'), ci = cg.createImageData(size, size), ni = ng.createImageData(size, size);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const [h, r, g, b] = fn(x / size, y / size), k = y * size + x; hs[k] = h; ci.data[k * 4] = r; ci.data[k * 4 + 1] = g; ci.data[k * 4 + 2] = b; ci.data[k * 4 + 3] = 255; }
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const at = (a, b) => hs[((b + size) % size) * size + (a + size) % size], dx = (at(x - 1, y) - at(x + 1, y)) * bump, dy = (at(x, y - 1) - at(x, y + 1)) * bump, l = Math.hypot(dx, dy, 1), k = (y * size + x) * 4; ni.data[k] = (dx / l * .5 + .5) * 255; ni.data[k + 1] = (-dy / l * .5 + .5) * 255; ni.data[k + 2] = (1 / l * .5 + .5) * 255; ni.data[k + 3] = 255; }
-  cg.putImageData(ci, 0, 0); ng.putImageData(ni, 0, 0);
-  const wrap = (cv, srgb) => { const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
-  return { map: wrap(c, true), normalMap: wrap(n) };
+
+// ---------- photo surfaces ----------
+// Photos of real materials, evened out to a neutral tone so that vertex colours can tint them. Each has a picture
+// and a normal map in surfaces/, in two sizes. Phones get the small size, except for what fills most of the screen.
+const PHOTOS = {        // rep: times the photo repeats per unit of texture coordinate, bump: depth of the relief, mixed: hide the repeats (on phones only for ground), tone: colour until it loads
+  plaster: { rep: .9, bump: 1, mixed: true, big: true, tone: 0xece7dd }, sand: { rep: 2.4, bump: .9, mixed: true, ground: true, big: true, tone: 0xceac80 }, yard: { rep: 1.2, bump: .8, mixed: true, ground: true, big: true, tone: 0xb2b0a9 }, rock: { rep: 1.2, bump: 1.5, mixed: true, tone: 0xccbaac },
+  brick: { rep: .8, bump: 1.2, tone: 0xc4a07a }, stone: { rep: .9, bump: 1.1, tone: 0xccb28c }, blocks: { rep: .9, bump: 1.2, tone: 0xc8ae8c }, paving: { rep: 1.6, bump: 1, tone: 0xc4aa86 }, concrete: { rep: 1, bump: 1, tone: 0xb8b6af },
+  wood: { rep: 1, bump: 1, turn: true, tone: 0xa68864 }, cloth: { rep: 2.5, bump: .7, tone: 0xd6d0c4 }, metal: { rep: 1, bump: .8, tone: 0xd8d8d8 }, ribs: { rep: 1, bump: 1.6, tone: 0xdedad4 },
+};
+const photos = {}, waiting = new Set();
+function photo(name, low, bumps) {
+  const o = PHOTOS[name], key = `${name}${bumps ? '-n' : ''}-${low && !o.big ? 512 : 1024}`; if (photos[key]) return photos[key];
+  // One flat pixel stands in until the photo arrives, or for good if it never does
+  const px = document.createElement('canvas'); px.width = px.height = 1; const g = px.getContext('2d'); g.fillStyle = bumps ? '#8080ff' : '#' + o.tone.toString(16).padStart(6, '0'); g.fillRect(0, 0, 1, 1);
+  const t = photos[key] = new THREE.Texture(px); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.setScalar(o.rep); if (o.turn) t.rotation = Math.PI / 2; t.anisotropy = low ? 2 : 8; if (!bumps) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
+  const job = new THREE.ImageLoader().loadAsync(`surfaces/${key}.webp`).then(i => { t.dispose(); t.image = i; t.needsUpdate = true; }, () => { delete photos[key]; }).finally(() => waiting.delete(job)); waiting.add(job); return t;
 }
-const mix = (a, b, t) => a + (b - a) * t, step = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-function blocks(u, v, cols, rows, gap) { const r = Math.floor(v * rows), uu = u * cols + (r % 2) * .5, c = Math.floor(uu), fx = uu - c, fy = v * rows - r, e = Math.min(fx, 1 - fx) / cols * rows, f = Math.min(fy, 1 - fy); return { edge: step(gap * .4, gap, Math.min(e, f)), tone: lattice[((c % cols) * 71 + r * 193) & 4095] }; }
+// Settles when every photo asked for so far has arrived, or after eight seconds on a slow connection
+export const surfacesReady = () => Promise.race([Promise.all(waiting), new Promise(r => setTimeout(r, 8000))]);
+function torn() {       // ragged outline for the patches of bare masonry
+  const n = 128, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d'), d = g.createImageData(n, n); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const e = .47 - Math.hypot(x / n - .5, y / n - .5) - fbm(x / n + .3, y / n, 5, 4) * .3 + .08, k = (y * n + x) * 4; d.data[k] = d.data[k + 1] = d.data[k + 2] = Math.max(0, Math.min(1, .5 + e * 12)) * 255; d.data[k + 3] = 255; } g.putImageData(d, 0, 0); return new THREE.CanvasTexture(c);
+}
 
 // ---------- soft shading ----------
 // Corners, the foot of walls and the ground around cover get less sky light. The shade comes from one small
@@ -33,7 +45,7 @@ function shadeMap() {
   shade.near.value?.dispose(); const t = shade.near.value = new THREE.DataTexture(out, w, h); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
   if (!shade.grain.value) { const n = 128, d = new Uint8Array(n * n * 4); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = (j * n + i) * 4; d[k] = fbm(i / n, j / n, 4, 5) * 255; d[k + 1] = fbm(i / n + .37, j / n + .61, 9, 4) * 255; d[k + 3] = 255; } const g = shade.grain.value = new THREE.DataTexture(d, n, n); g.wrapS = g.wrapT = THREE.RepeatWrapping; g.magFilter = THREE.LinearFilter; g.minFilter = THREE.LinearMipmapLinearFilter; g.generateMipmaps = true; g.needsUpdate = true; }
 }
-function shaded(m) {
+function shaded(m, mixed) {
   m.onBeforeCompile = q => {
     Object.assign(q.uniforms, { sNear: shade.near, sGrain: shade.grain, sDirt: shade.dirt });
     q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 sP;varying vec3 sN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nsP=(modelMatrix*vec4(position,1.)).xyz;sN=normal;');
@@ -47,30 +59,19 @@ varying vec3 sP;varying vec3 sN;uniform sampler2D sNear,sGrain;uniform vec3 sDir
   diffuseColor.rgb*=.8+.42*mix(a,b,.4);
   diffuseColor.rgb=mix(diffuseColor.rgb,sDirt*(.55+.5*b),wall*inside*.6*smoothstep(1.25,0.,y+(a-.5)*2.4)); }`).replace('#include <aomap_fragment>', `#include <aomap_fragment>
 reflectedLight.indirectDiffuse*=sAo;reflectedLight.indirectSpecular*=sAo;reflectedLight.directDiffuse*=mix(1.,sAo,.4);`);
-  }; return m;
+    // The same photo again, larger and turned, in patches: the eye stops finding the repeats
+    if (mixed) q.fragmentShader = q.fragmentShader.replace('#include <map_fragment>', `{ vec2 w=abs(normalize(sN).y)>.5?sP.xz:sP.xy+sP.zy;float k=smoothstep(.42,.58,texture2D(sGrain,w*.037).r);
+  diffuseColor*=mix(texture2D(map,vMapUv),texture2D(map,mat2(.52,.19,-.19,.52)*vMapUv+.37),k); }`);
+  }; m.customProgramCacheKey = () => mixed ? 'mixed' : 'plain'; return m;
 }
-let cache = null;
-function makeMaterials(size) {
-  if (cache?.size === size) return cache.mats; const mats = createMaterials(size); for (const [k, m] of Object.entries(mats)) if (m.isMeshStandardMaterial && !['glass', 'cloth'].includes(k)) shaded(m); cache = { size, mats }; return mats;
-}
-function createMaterials(size) {
-  const std = (t, extra) => new THREE.MeshStandardMaterial({ ...t, vertexColors: true, roughness: .95, metalness: 0, ...extra });
-  const plaster = surface(size, (u, v) => { const a = fbm(u, v, 3, 5), f = fbm(u + .3, v + .7, 28, 3), trowel = fbm(u * 1, v * .5 + .2, 12, 3), crack = (1 - step(0, .004, Math.abs(fbm(u + .1, v + .4, 4, 4) - .5))) * step(.5, .6, fbm(u + .6, v + .2, 3, 2)), l = .74 + a * .24 + f * .09 + trowel * .06 - crack * .14; return [.6 + f * .2 + trowel * .3 - crack * .08, 255 * l, 251 * l, 243 * l]; }, 3);
-  const brick = surface(size / 2, (u, v) => { const b = blocks(u, v, 5, 10, .13), f = fbm(u, v, 16, 3), l = (.52 + b.tone * .26 + f * .2) * mix(.68, 1, b.edge); return [b.edge * .5 + f * .2, 236 * l, 184 * l, 138 * l]; }, 4);
-  { const g = brick.map.image.getContext('2d'), n = brick.map.image.width, d = g.getImageData(0, 0, n, n); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const dx = x / n - .5, dy = y / n - .5, e = .47 - Math.hypot(dx, dy) - fbm(x / n + .3, y / n, 5, 4) * .3 + .08, k = (y * n + x) * 4; d.data[k + 3] = e > 0 ? 255 : 0; if (e < .03) for (let c = 0; c < 3; c++) d.data[k + c] *= .72; } g.putImageData(d, 0, 0); }
-  const sand = surface(size, (u, v) => { const a = fbm(u, v, 5, 5), f = fbm(u + .4, v, 48, 2), peb = step(.76, .82, noise(u * 64, v * 64, 64)), l = .76 + a * .24 + f * .12 - peb * .06; return [a * .5 + f * .35 + peb * .2, 222 * l, 184 * l, 136 * l]; }, 3);
-  const stone = surface(size, (u, v) => { const b = blocks(u + fbm(u, v, 6, 2) * .012, v + fbm(v, u, 6, 2) * .012, 5, 8, .05), f = fbm(u, v, 20, 4), l = (.7 + b.tone * .18 + f * .22) * mix(.68, 1, b.edge); return [b.edge * .8 + f * .3, 226 * l, 196 * l, 154 * l]; }, 5);
-  const wood = surface(size, (u, v) => { const p = Math.floor(v * 6), fy = v * 6 - p, e = step(.01, .05, Math.min(fy, 1 - fy)), g = fbm(u * .25 + p * .37, v * 3, 24, 3), l = (.5 + lattice[p * 31 & 4095] * .22 + g * .42) * mix(.35, 1, e); return [e * .7 + g * .4, 206 * l, 170 * l, 126 * l]; }, 4);
-  const cloth = surface(size / 2, (u, v) => { const w = Math.sin(u * 6.283 * 60) * Math.sin(v * 6.283 * 60) * .5 + .5, f = fbm(u, v, 6, 4), l = .72 + f * .3 + w * .08; return [w * .3 + f, 255 * l, 250 * l, 240 * l]; }, 2);
-  const metal = surface(size / 2, (u, v) => { const f = fbm(u, v, 5, 5), r = step(.52, .66, f), s = noise(u * 90, v * 6, 90); return [f * .4 + r * .3, mix(230, 132, r) - s * 20, mix(230, 82, r) - s * 20, mix(230, 50, r) - s * 20]; }, 3);
-  const ribs = surface(size / 2, (u, v) => { const w = (u * 10) % 1, h = step(.05, .2, w) * (1 - step(.55, .7, w)), f = fbm(u, v, 5, 5), rust = step(.7, .8, f + (1 - Math.min(v, 1 - v) * 9) * .06), l = .74 + h * .16 + f * .16; return [h, mix(255 * l, 150 * l, rust), mix(255 * l, 92 * l, rust), mix(255 * l, 58 * l, rust)]; }, 3);
-  const concrete = surface(size, (u, v) => { const a = fbm(u, v, 4, 5), f = fbm(u + .2, v + .6, 40, 3), seam = Math.min(u, 1 - u, v, 1 - v) < .006 ? 1 : 0, stain = step(.56, .74, fbm(u + .7, v + .3, 3, 4)), l = .66 + a * .2 + f * .14 - seam * .22 - stain * .12; return [.5 + f * .3 - seam * .4, 214 * l, 212 * l, 204 * l]; }, 2);
-  const rock = surface(size, (u, v) => { const a = fbm(u, v, 4, 6), b = Math.abs(fbm(u + .4, v * 1 + .2, 6, 5) - .5) * 2, band = Math.sin((v * 9 + a * 1.6) * 6.283) * .5 + .5, l = .5 + a * .34 + b * .2 + band * .08; return [a + b * .7, 255 * l, 232 * l, 214 * l]; }, 9);
-  return {
-    ribs: std(ribs, { roughness: .62, metalness: .25 }), concrete: std(concrete), rock: std(rock),
-    plaster: std(plaster), brick: std(brick, { alphaTest: .5, polygonOffset: true, polygonOffsetFactor: -1 }), sand: std(sand), stone: std(stone), wood: std(wood), cloth: std(cloth, { side: THREE.DoubleSide }), metal: std(metal, { metalness: .35, roughness: .6 }),
-    dark: new THREE.MeshStandardMaterial({ color: 0x1b1713, roughness: .35, vertexColors: true }), leaf: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, envMapIntensity: .45, side: THREE.DoubleSide, vertexColors: true }),
-  };
+const made = {};
+function material(name, low) {
+  const key = name + (low ? '-low' : ''); if (made[key]) return made[key];
+  if (name === 'dark') return made[key] = new THREE.MeshStandardMaterial({ color: 0x1b1713, roughness: .35, vertexColors: true });
+  if (name === 'leaf') return made[key] = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, envMapIntensity: .45, side: THREE.DoubleSide, vertexColors: true });
+  const o = PHOTOS[name], extra = { ribs: { roughness: .6, metalness: .25 }, metal: { roughness: .6, metalness: .35 }, cloth: { side: THREE.DoubleSide }, brick: { alphaMap: name === 'brick' ? torn() : null, alphaTest: .5, polygonOffset: true, polygonOffsetFactor: -1 } }[name];
+  const m = new THREE.MeshStandardMaterial({ map: photo(name, low), normalMap: photo(name, low, true), vertexColors: true, roughness: .93, metalness: 0, ...extra }); m.normalScale.setScalar(o.bump);
+  return made[key] = name === 'cloth' ? m : shaded(m, o.mixed && (!low || o.ground));
 }
 
 // ---------- geometry is gathered per material, then merged into a handful of draw calls ----------
@@ -141,7 +142,7 @@ function cover([cx, cz, w, d, h, kind]) {
   if (kind === 'crate') { const s = 1.78; crate(x, 0, z, s, rr(-.06, .06)); if (h > 2) crate(x + .1, s, z - .1, .92, rr(-.4, .4)); }
   if (kind === 'barrel') { for (let i = 0; i < w * 2; i++) for (let j = 0; j < 2; j++) if (i + j < 3 || rand() < .5) barrel(cx * 2 + .55 + i * .92, cz * 2 + .55 + j * .9, h, ['#4f7f8c', '#a5512f', '#7a8358'][Math.floor(rand() * 3)]); }
   if (kind === 'sand') { const g = new THREE.CapsuleGeometry(.17, .42, 3, 8); for (let r = 0; r < 5; r++) for (const row of [-1, 0, 1]) for (let i = 0; i < W / .62 - (r % 2); i++) add('cloth', g, cx * 2 + .36 + i * .62 + (r % 2) * .31, .13 + r * .215, z + row * (.52 - r * .06), ['#cdb185', '#bda076', '#d6bd94'][Math.floor(rand() * 3)], rr(-.12, .12), 0, Math.PI / 2, [.82, 1, 1.35]); }
-  if (kind === 'palm') { add('stone', box(1.96, h, 1.96, 2), x, h / 2, z, '#ead6b0'); add('sand', box(1.6, .04, 1.6, 4), x, h + .01, z, '#a98f68'); palm(x, z, h - .1, 5); }
+  if (kind === 'palm') { add('blocks', box(1.96, h, 1.96, 2), x, h / 2, z, '#ead6b0'); add('sand', box(1.6, .04, 1.6, 4), x, h + .01, z, '#a98f68'); palm(x, z, h - .1, 5); }
   if (kind === 'stall') {
     add('wood', box(W - .3, .08, D - .3, 1.6), x, 1, z, '#c39a66'); add('cloth', box(W - .4, .96, D - .4, 2), x, .48, z, '#8d3f2e');
     for (const a of [-1, 1]) for (const b of [-1, 1]) add('wood', new THREE.CylinderGeometry(.05, .05, 2.4 + b * .15, 8), x + a * (W / 2 - .12), 1.2, z + b * (D / 2 - .12), '#8a6440');
@@ -164,7 +165,7 @@ function shed(x, z, W, D, h, c) {
   for (const [nx, nz, len, fx, fz] of [[0, 1, W, x, z + D / 2], [0, -1, W, x, z - D / 2], [1, 0, D, x + W / 2, z], [-1, 0, D, x - W / 2, z]]) { const ry = Math.atan2(nx, nz), n = Math.max(1, Math.floor(len / 5)); for (let k = 0; k < n; k++) { const t = -len / 2 + (k + .5) * len / n, px = fx + nz * t, pz = fz - nx * t; if (!openAt(px + nx, pz + nz)) continue; const o = q => [px + nx * q, pz + nz * q]; add('dark', box(2.4, .8, .06), o(.02)[0], h - 1.1, o(.02)[1], '#ffffff', ry); for (const m of [-.8, 0, .8]) add('metal', box(.06, .84, .06, 1), o(.06)[0] + nz * m, h - 1.1, o(.06)[1] - nx * m, '#c8ccc6', ry); if (rand() < .5) { const [a, b] = o(.05); add('ribs', box(3, 3, .1, 1.4, true), a, 1.5, b, PAINT[k % 4], ry); add('metal', box(3.3, .22, .2, 1), a, 3.1, b, '#e0b43a', ry); } else { const [a, b] = o(.2); add('metal', new THREE.CylinderGeometry(.09, .09, h - .4, 8), a, h / 2, b, '#707a78'); } } }
 }
 function rampart(x, z, W, D, h, c) {
-  const tint = ['#d99a72', '#c98660'][c % 2]; add('stone', box(W, h, D, 2.6), x, h / 2, z, tint); add('stone', box(W + .24, .3, D + .24, 2.6), x, h - .75, z, tint); add('stone', box(W + .16, .7, D + .16, 2.6), x, .35, z, '#b87752');
+  const tint = ['#d99a72', '#c98660'][c % 2]; add('blocks', box(W, h, D, 2.6), x, h / 2, z, tint); add('stone', box(W + .24, .3, D + .24, 2.6), x, h - .75, z, tint); add('blocks', box(W + .16, .7, D + .16, 2.6), x, .35, z, '#b87752');
   if (h > 4) { const m = (px, pz) => add('stone', box(.72, .75, .72, 2), px, h + .37, pz, tint); for (let t = -W / 2 + .36; t <= W / 2 - .3; t += 1.32) for (const s of [-1, 1]) m(x + t, z + s * (D / 2 - .36)); for (let t = -D / 2 + 1.68; t <= D / 2 - 1; t += 1.32) for (const s of [-1, 1]) m(x + s * (W / 2 - .36), z + t); }
   for (const [nx, nz, len, fx, fz] of [[0, 1, W, x, z + D / 2], [0, -1, W, x, z - D / 2], [1, 0, D, x + W / 2, z], [-1, 0, D, x - W / 2, z]]) for (let t = -len / 2 + 3; t < len / 2 - 1; t += 6) { const px = fx + nz * t, pz = fz - nx * t; if (!openAt(px + nx, pz + nz)) continue; const ry = Math.atan2(nx, nz); if (rand() < .5) add('dark', box(.24, 1.1, .05), px + nx * .01, Math.min(h - 1.4, 2.9), pz + nz * .01, '#ffffff', ry); else { add('cloth', box(1.1, 1.9, .03, 2), px + nx * .05, Math.min(h - 1.3, 2.7), pz + nz * .05, ['#9c2f24', '#d9a03a'][Math.floor(rand() * 2)], ry); add('wood', box(1.4, .07, .07, 1), px + nx * .07, Math.min(h - 1.3, 2.7) + .98, pz + nz * .07, '#6b452a', ry); } }
 }
@@ -172,13 +173,13 @@ const boulder = (x, y, z, r, tint, sy = 1, fine = 2) => { let g = new THREE.Icos
 function cliff(x, z, W, D, h) { const along = W > D, len = along ? W : D, out = along ? Math.sign(z - 32) : Math.sign(x - 42); add('rock', box(W, h, D, 7), x, h / 2, z, '#c4714c'); for (let t = -len / 2; t <= len / 2; t += 2.6) for (const [y, r] of [[1.2, 2.2], [4.4, 2.9], [7.6, 3.4]]) { const o = out * (r * 1.02 - .95 + rr(0, .5)); boulder(along ? x + t + rr(-.6, .6) : x + o, y, along ? z + o : z + t + rr(-.6, .6), r, ['#c4714c', '#b5623f', '#d08259'][Math.floor(rand() * 3)], 1.05); } }
 
 const THEMES = {
-  town: { sunUp: 43, sunAt: 38, haze: 3.2, blue: 1.1, fog: 0xe3cda6, far: 330, light: 0xffe2b4, power: 3.6, sky: 1, ground: ['sand', '#f4dfba'], floor: ['stone', '#efdcb6'], tint: PLASTER, dirt: '#b08a58', dust: [.86, .7, .47] },
-  port: { sunUp: 34, sunAt: -40, haze: 7, blue: 1.6, fog: 0xc3d0d4, far: 260, light: 0xfff0dc, power: 3.1, sky: 1, ground: ['concrete', '#c9c8c0'], floor: ['concrete', '#a9aba6'], tint: PLASTER, dirt: '#6f6c62', dust: [.78, .83, .85] },
-  fort: { sunUp: 36, sunAt: 58, haze: 5, blue: 2.4, fog: 0xdf9a70, far: 300, light: 0xffb070, power: 4.2, sky: 1, ground: ['sand', '#d9966a'], floor: ['stone', '#d79f78'], tint: ['#d99a72', '#c98660', '#e0a884'], dirt: '#9c5836', dust: [.8, .47, .3] },
+  town: { sunUp: 43, sunAt: 38, haze: 3.2, blue: 1.1, fog: 0xe3cda6, far: 330, light: 0xffe2b4, power: 3.6, sky: 1, ground: ['sand', '#f4dfba'], floor: ['paving', '#efdcb6'], tint: PLASTER, dirt: '#b08a58', dust: [.86, .7, .47] },
+  port: { sunUp: 34, sunAt: -40, haze: 7, blue: 1.6, fog: 0xc3d0d4, far: 260, light: 0xfff0dc, power: 3.1, sky: 1, ground: ['yard', '#c9c8c0'], floor: ['concrete', '#a9aba6'], tint: PLASTER, dirt: '#6f6c62', dust: [.78, .83, .85] },
+  fort: { sunUp: 36, sunAt: 58, haze: 5, blue: 2.4, fog: 0xdf9a70, far: 300, light: 0xffb070, power: 4.2, sky: 1, ground: ['sand', '#d9966a'], floor: ['paving', '#d79f78'], tint: ['#d99a72', '#c98660', '#e0a884'], dirt: '#9c5836', dust: [.8, .47, .3] },
 };
 export function buildTown(root, renderer, low) {
   seed = 7; const scene = new THREE.Group(), th = THEMES[M.MAP.theme], kind = M.MAP.theme; root.add(scene); shadeMap(); shade.dirt.value.set(th.dirt);
-  const LX = M.GW * 2, LZ = M.GD * 2, mats = makeMaterials(low ? 256 : 512);
+  const LX = M.GW * 2, LZ = M.GD * 2;
   // Sky and light
   const sky = new Sky(), dir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - th.sunUp), THREE.MathUtils.degToRad(th.sunAt)), u = sky.material.uniforms; sky.scale.setScalar(900); u.turbidity.value = th.haze; u.rayleigh.value = th.blue; u.mieCoefficient.value = .004; u.mieDirectionalG.value = .8; u.sunPosition.value.copy(dir);
   const es = new THREE.Scene(); es.add(sky); const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 24), new THREE.MeshBasicMaterial({ color: 0x9a7b54 })); ground.rotation.x = -Math.PI / 2; ground.position.y = -3; es.add(ground);
@@ -195,12 +196,12 @@ export function buildTown(root, renderer, low) {
   for (const [cx, cz, w, d, h, c, k] of M.BUILDINGS) {
     const x = (cx + w / 2) * 2, z = (cz + d / 2) * 2, W = w * 2, D = d * 2, tint = PLASTER[c];
     if (k === 'box') { for (let y = 0; y < h - .5; y += 2.6) container(x + (y ? .12 : 0), z, W, D, y, 2.6, c + (y ? 1 : 0)); continue; } if (k === 'shed') { shed(x, z, W, D, h, c); continue; } if (k === 'wall') { rampart(x, z, W, D, h, c); continue; } if (k === 'cliff') { cliff(x, z, W, D, h); continue; }
-    add('plaster', box(W, h, D), x, h / 2, z, tint); add('stone', box(W + .1, .5, D + .1, 2.4), x, .25, z, '#d9bf90');
+    add('plaster', box(W, h, D), x, h / 2, z, tint); add('blocks', box(W + .1, .5, D + .1, 2.4), x, .25, z, '#d9bf90');
     add('plaster', box(W + .24, .3, D + .24), x, h + .1, z, tint); add('plaster', box(W - .5, .06, D - .5), x, h + .26, z, '#c9ab7a'); facade(x, z, W, D, h, tint);
     if (h >= 6 && w > 3) { add('plaster', box(W * .5, 2.4, D * .55), x - W * .15, h + 1.2, z, PLASTER[(c + 1) % 3]); if (rand() < .6) add('metal', new THREE.CylinderGeometry(.6, .6, 1.2, 16), x + W * .28, h + .8, z + D * .2, '#8fa0a0'); }
   }
-  M.SLABS.forEach((s, k) => archway(s, th.tint[M.ARCHES[k][6]], kind === 'fort' ? 'stone' : 'plaster'));
-  for (const [cx, cz, w, d, h] of M.PLATFORMS) add('stone', box(w * 2, h, d * 2, 3), (cx + w / 2) * 2, h / 2, (cz + d / 2) * 2, { town: '#efdcb8', port: '#b9b6aa', fort: '#cf946c' }[kind]);
+  M.SLABS.forEach((s, k) => archway(s, th.tint[M.ARCHES[k][6]], kind === 'fort' ? 'blocks' : 'plaster'));
+  for (const [cx, cz, w, d, h] of M.PLATFORMS) add(kind === 'fort' ? 'blocks' : 'stone', box(w * 2, h, d * 2, 3), (cx + w / 2) * 2, h / 2, (cz + d / 2) * 2, { town: '#efdcb8', port: '#b9b6aa', fort: '#cf946c' }[kind]);
   M.COVER.forEach(cover); M.PALMS.forEach(([x, z]) => palm(x * 2, z * 2, 0, rr(7, 9.5)));
 
   if (kind === 'town') {
@@ -232,7 +233,7 @@ export function buildTown(root, renderer, low) {
   // Site letters painted on the floor
   for (const s of M.SITES) { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); g.strokeStyle = g.fillStyle = '#b5281c'; g.lineWidth = 16; g.beginPath(); g.arc(128, 128, 104, 0, 7); g.stroke(); g.font = '900 150px Impact, "Arial Black", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s.name, 128, 138); g.globalCompositeOperation = 'destination-out'; for (let k = 0; k < 900; k++) { g.globalAlpha = Math.random() * .8; g.fillRect(Math.random() * 256, Math.random() * 256, 3 + Math.random() * 5, 2); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const x = (s.x + s.w / 2) * 2, z = (s.z + s.d / 2) * 2, m = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, roughness: 1 })); m.rotation.x = -Math.PI / 2; m.position.set(x, M.heightAt(x, z) + .012, z); m.receiveShadow = true; scene.add(m); }
 
-  for (const [k, list] of Object.entries(bins)) { const m = new THREE.Mesh(mergeGeometries(list), mats[k]); m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); delete bins[k]; }
+  for (const [k, list] of Object.entries(bins)) { const m = new THREE.Mesh(mergeGeometries(list), material(k, low)); m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); delete bins[k]; }
   // Storm light: a sky-coloured shell that fades in while a storm passes
   const veil = new THREE.Mesh(new THREE.SphereGeometry(360, 20, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(...th.dust), side: THREE.BackSide, transparent: true, opacity: 0, depthWrite: false, fog: false })); veil.position.set(LX / 2, 0, LZ / 2); veil.visible = false; scene.add(veil);
   const clear = new THREE.Color(th.fog), thick = new THREE.Color(...th.dust);
