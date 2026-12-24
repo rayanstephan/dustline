@@ -10,7 +10,7 @@ import { lit } from './town.js';
 
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
 const v1 = V(), v2 = V(), v3 = V(), v4 = V(), v5 = V(), q1 = Q(), q2 = Q(), q3 = Q();
-let base = null, clips = {}, skins = [], armSkins = [], armGeo = null;
+let base = null, clips = {}, skins = [], armSkins = [], armGeo = null, flatGeo = null;
 
 export async function loadSoldier(sharp = false) {
   const px = sharp ? 2048 : 1024, pic = (src, srgb, uv = 0) => new THREE.TextureLoader().loadAsync(`surfaces/${src}.webp`).then(t => { t.flipY = false; t.channel = uv; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; });
@@ -22,6 +22,8 @@ export async function loadSoldier(sharp = false) {
   const [feel, ...sleeves] = await Promise.all([pic('arms-n', false, 1), ...[0, 1, 2].map(k => pic(`arms-${k}`, true, 1))]);
   armSkins = sleeves.map(map => lit(new THREE.MeshStandardMaterial({ map, normalMap: feel, roughness: .82, metalness: 0 })));
   base.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = o.receiveShadow = true; } });
+  // A much simpler body with the same outline, for the flat shadows on phones
+  if (!sharp) await fetch('soldier-flat.bin').then(r => r.ok ? r.arrayBuffer() : null, () => null).then(b => { if (b) base.traverse(o => { if (o.isSkinnedMesh) { flatGeo = o.geometry.clone(); flatGeo.setIndex(new THREE.BufferAttribute(new Uint16Array(b), 1)); } }); });
   // Arms only, for the first person view
   base.traverse(o => { if (!o.isSkinnedMesh) return; const g = o.geometry, idx = g.index.array, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, keep = o.skeleton.bones.map(b => /(ForeArm|Hand)/.test(b.name) || /(Left|Right)Arm$/.test(b.name)), out = [];
     const arm = i => { let s = 0; for (const k of ['getX', 'getY', 'getZ', 'getW']) if (keep[si[k](i)]) s += sw[k](i); return s > .6; }; for (let i = 0; i < idx.length; i += 3) if (arm(idx[i]) && arm(idx[i + 1]) && arm(idx[i + 2])) out.push(idx[i], idx[i + 1], idx[i + 2]); armGeo = g.clone(); armGeo.setIndex(out); });
@@ -43,6 +45,12 @@ function reach(a, b, c, target, pole) {                    // two-bone limb: sho
 
 // Moves o[k] towards a value with no sudden start or stop, at the same pace whatever the frame rate
 const glide = (o, k, to, w, dt) => { const x = (o[k] ||= 0) - to, v = o[k + '_'] || 0, q = (v + w * x) * dt, f = Math.exp(-w * dt); o[k + '_'] = (v - w * q) * f; return o[k] = to + (x + q) * f; };
+// On phones the big shadow picture is drawn once, without the soldiers. Each soldier's own shadow is its body drawn a second
+// time, pressed flat onto the ground along the sun's rays. The stencil keeps overlapping limbs from darkening it twice.
+function flatShade(sun) {
+  const m = new THREE.MeshBasicMaterial({ color: 0x21170e, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, stencilWrite: true, stencilFunc: THREE.EqualStencilFunc, stencilRef: 0, stencilZPass: THREE.IncrementStencilOp }); m.userData.floor = { value: 0 };
+  m.onBeforeCompile = q => { q.uniforms.floorY = m.userData.floor; q.uniforms.sunRay = sun; q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nuniform float floorY;uniform vec3 sunRay;').replace('#include <project_vertex>', 'vec4 mvPosition=modelMatrix*vec4(transformed,1.);mvPosition.xyz-=sunRay*(max(0.,mvPosition.y-floorY)/sunRay.y);mvPosition.y=floorY+.018;mvPosition=viewMatrix*mvPosition;gl_Position=projectionMatrix*mvPosition;'); }; m.customProgramCacheKey = () => 'flat'; return m;
+}
 export class Soldier {
   constructor(skin, armsOnly = false) {
     this.root = new THREE.Group(); this.fig = clone(base); this.root.add(this.fig); this.b = {}; this.guns = {}; this.gun = null; this.arms = armsOnly;
@@ -57,11 +65,14 @@ export class Soldier {
     }
     if (armsOnly) { this.mixer.update(0); } this.root.traverse(o => { o.userData.soldier = this; });
   }
-  wear(k, size = 1) { if (this.skin !== k) { this.skin = k; this.fig.traverse(o => { if (o.isSkinnedMesh) o.material = (this.arms ? armSkins : skins)[k]; }); } if (this.root.scale.x !== size) this.root.scale.setScalar(size); }
+  castFlat(sun) { this.flat = flatShade(sun); const found = []; this.fig.traverse(o => { if (o.isSkinnedMesh) found.push(o); }); for (const o of found) { const s = new THREE.SkinnedMesh(flatGeo || o.geometry, this.flat); s.bind(o.skeleton, o.bindMatrix); s.position.copy(o.position); s.quaternion.copy(o.quaternion); s.scale.copy(o.scale); s.frustumCulled = false; s.userData.flat = true; o.parent.add(s); } }
+  // How dark the flat shadow is, and the height of the ground it lies on
+  shadow(dark, floor) { this.flat.opacity = dark; this.flat.visible = dark > .02; this.flat.userData.floor.value = floor; }
+  wear(k, size = 1) { if (this.skin !== k) { this.skin = k; this.fig.traverse(o => { if (o.isSkinnedMesh && !o.userData.flat) o.material = (this.arms ? armSkins : skins)[k]; }); } if (this.root.scale.x !== size) this.root.scale.setScalar(size); }
   // A new gun comes up from below: the old one is lowered first, so nothing changes in plain sight
   hold(id, gold) { const key = id + (gold ? '*' : ''); if (this.gunId === key) this.next = null; else if (!this.gun || this.dead) this.take(id, gold, key); else this.next = [id, gold, key]; }
   swap(dt) { if (this.next) { this.draw = Math.min(1, (this.draw || 0) + dt * 8); if (this.draw === 1) { this.take(...this.next); this.next = null; } } else this.draw = Math.max(0, (this.draw || 0) - dt * 4.2); const d = this.draw; return d * d * (3 - 2 * d); }
-  take(id, gold, key) { if (this.gun) this.gun.visible = false; this.gunId = key; const g = this.guns[key] ||= makeGun(id, gold); if (!g.parent) this.root.add(g); g.visible = true; this.gun = g; this.draw = 1; this.grip = GRIPS[id]; this.curl(); }
+  take(id, gold, key) { if (this.gun) this.gun.visible = false; this.gunId = key; const g = this.guns[key] ||= makeGun(id, gold); if (!g.parent) { this.root.add(g); if (this.flat) { const found = []; g.traverse(o => { if (o.isMesh && !o.material.transparent) found.push(o); }); for (const o of found) { const s = new THREE.Mesh(o.geometry, this.flat); s.frustumCulled = false; o.add(s); } } } g.visible = true; this.gun = g; this.draw = 1; this.grip = GRIPS[id]; this.curl(); }
   point(s, finger, ways) {                               // turn each part of a finger to its direction (along, into the palm, up)
     const h = this.hand[s], w = q2.identity(); h.fingers[finger].forEach(({ b, rest, tip }, k) => { const [x, y, z] = ways[Math.min(k, ways.length - 1)], from = q3.copy(w).multiply(rest); v4.copy(h.d).multiplyScalar(x).addScaledVector(h.n, y).addScaledVector(h.up, z).normalize(); q1.setFromUnitVectors(v5.copy(tip).applyQuaternion(from), v4); from.premultiply(q1); b.quaternion.copy(w).invert().multiply(from); w.copy(from); });
   }

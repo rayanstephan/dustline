@@ -64,7 +64,8 @@ const skin = e => sim.ffa ? (e === me ? 0 : 1) : e.hunter ? 2 : e.side;
 function play(game, id) {
   arranged(false); placeControls();  Sound.start(); showSquad(false); baked = false; cam.clearViewOffset(); clearView(); scenery(); sim = game; me = sim.ents[id]; mode = sim.mode; style = sim.set.style; pings = []; input = me.input; yaw = me.yaw; pitch = 0; third = opt.view === 'third'; state = 'play'; watch = null;
   bodies = sim.ents.map(e => { const s = new Soldier(skin(e)); s.act.Idle.time = s.act.Run.time = Math.random(); scene.add(s.root); return s; }); arms = new ViewModel(skin(me)); arms.scene.environment = scene.environment; props?.clear(); props ||= new Props(scene);
-  if (!opt.sharp) blobs = sim.ents.map(() => { const m = new THREE.Mesh(new THREE.CircleGeometry(.42, 18), new THREE.MeshBasicMaterial({ color: 0x3c220e, transparent: true, opacity: .4, depthWrite: false })); m.rotation.x = -Math.PI / 2; scene.add(m); return m; });
+  if (!opt.sharp) { sunRay.value.subVectors(town.sun.position, town.sun.target.position).normalize(); for (const s of bodies) s.castFlat(sunRay); }
+  if (!opt.sharp) blobs = sim.ents.map(() => { const m = new THREE.Mesh(new THREE.CircleGeometry(.34, 18), new THREE.MeshBasicMaterial({ color: 0x3c220e, transparent: true, opacity: .3, depthWrite: false })); m.rotation.x = -Math.PI / 2; scene.add(m); return m; });
   bomb.visible = false; $('feed').replaceChildren(); $('banner').hidden = true; for (const p of ['menu', 'pause', 'board', 'lobby']) $(p).hidden = true; $('hud').hidden = false; $('touch').hidden = !TOUCH; $('ammo').hidden = TOUCH; dropStick(); dropLook(); if (TOUCH) wide(); lock(); handle();
 }
 let props = null;
@@ -352,13 +353,13 @@ function camera(dt) {
 }
 function setFov(f) { if (Math.abs(cam.fov - f) > .01) { cam.fov = f; cam.updateProjectionMatrix(); } }
 
-let frame = 0, baked = false, sunny = 1, bask = 1;
+const sunRay = { value: V(0, 1, 0) }; let frame = 0, baked = false, sunny = 1, bask = 1;
 function tick(dt) {
   if (sim && (state === 'play' || (room && state === 'pause'))) { if (state === 'play') readInput(dt); for (let left = dt; left > 1e-5; left -= 1 / 40) sim.step(Math.min(left, 1 / 40)); room?.sync(sim, dt); handle(); }
   const run = state === 'play' || state === 'over' || room ? dt : 0, inside = camera(state === 'pause' && !room ? 0 : dt); frame++;
   if (sim) {
     weather(run); arms.s.wear(skin(me)); const ahead = V(0, 0, -1).applyEuler(cam.rotation);
-    sim.ents.forEach((e, i) => { const s = bodies[i], show = !(e === me && inside) && (e.alive || s.dead); s.root.visible = show; if (!e.alive && !s.dead && e.deaths === 0) { s.root.visible = false; return; } if (e.alive && s.dead) s.revive(); if (e.alive) { const w = e.guns[e.slot]; if (w) s.hold(w.id, w.gold); s.wear(skin(e), e.heavy ? 1.15 : 1); } const ex = e.x - cam.position.x, ez = e.z - cam.position.z, d = Math.hypot(ex, ez); if (!opt.sharp && e.alive && d > 5 && ex * ahead.x + ez * ahead.z < d * .1 && e !== me) { s.root.visible = false; if (blobs[i]) blobs[i].visible = false; return; } if (e === me && inside && !opt.sharp) return; if (opt.sharp || d < 28 || (frame + i) % 2 === 0) s.update(e, opt.sharp || d < 28 ? run : run * 2, true); else if (e.alive) s.root.position.set(e.x, s.high ?? e.y, e.z); s.root.visible = show || (e === me && e.alive && opt.sharp && !inside); if (blobs[i]) { blobs[i].visible = e.alive && show; blobs[i].position.set(e.x, M.heightAt(e.x, e.z) + .02, e.z); } });
+    sim.ents.forEach((e, i) => { const s = bodies[i], show = !(e === me && inside) && (e.alive || s.dead); s.root.visible = show; if (!e.alive && !s.dead && e.deaths === 0) { s.root.visible = false; return; } if (e.alive && s.dead) s.revive(); if (e.alive) { const w = e.guns[e.slot]; if (w) s.hold(w.id, w.gold); s.wear(skin(e), e.heavy ? 1.15 : 1); } const ex = e.x - cam.position.x, ez = e.z - cam.position.z, d = Math.hypot(ex, ez); if (!opt.sharp && e.alive && d > 5 && ex * ahead.x + ez * ahead.z < d * .1 && e !== me) { s.root.visible = false; if (blobs[i]) blobs[i].visible = false; return; } if (e === me && inside && !opt.sharp) return; if (opt.sharp || d < 28 || (frame + i) % 2 === 0) s.update(e, opt.sharp || d < 28 ? run : run * 2, true); else if (e.alive) s.root.position.set(e.x, s.high ?? e.y, e.z); s.root.visible = show || (e === me && e.alive && opt.sharp && !inside); if (e === me && e.alive && !inside && d < .8) s.root.visible = false; if (blobs[i]) { const r = sunRay.value, y = M.heightAt(e.x, e.z); if ((frame + i) % 5 === 0 || s.basks === undefined) s.inSun = M.trace(e.x, y + 1, e.z, r.x, r.y, r.z, 40) ? 0 : 1; s.basks ??= s.inSun; s.basks += (s.inSun - s.basks) * Math.min(1, dt * 7); s.shadow(d < 30 ? .66 * s.basks * Math.min(1, town.sun.intensity / 3.4) : 0, y); blobs[i].visible = e.alive && show; blobs[i].position.set(e.x, M.heightAt(e.x, e.z) + .02, e.z); } });
     Sound.ear = { x: cam.position.x, z: cam.position.z, yaw: cam.rotation.y }; things(sim.time); if (state === 'play') { hud(); if (frame % 3 === 0) radar(); }
     arms.update(me, run, look, input.ads); look[0] = look[1] = 0;
     // The gun in your hands stands in the same sun and shade as you do
