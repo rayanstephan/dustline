@@ -11,7 +11,7 @@ import { Room, SPLIT, cleanCode } from './net.js';
 
 const $ = id => document.getElementById(id), TOUCH = matchMedia('(pointer:coarse)').matches, V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const saved = (() => { try { return JSON.parse(localStorage.getItem('dustline') || '{}'); } catch { return {}; } })();
-const opt = { mode: 'bomb', style: 'tactical', level: 0, map: 'town', size: 5, twist: 'none', view: 'first', sens: 1, aimSens: 1, vol: .7, help: TOUCH, sharp: !TOUCH, name: '', side: 0, played: 0, won: 0, kills: 0, best: 0, ...saved };
+const opt = { mode: 'bomb', style: 'tactical', level: 0, map: 'town', size: 5, twist: 'none', view: 'first', sens: 1, aimSens: 1, vol: .7, help: TOUCH, auto: TOUCH, pad: true, sharp: !TOUCH, name: '', side: 0, played: 0, won: 0, kills: 0, best: 0, ...saved };
 for (const [k, list, d] of [['mode', MODES, 'bomb'], ['style', STYLES, 'tactical'], ['map', MAPS, 'town'], ['twist', TWISTS, 'none']]) if (!list[opt[k]]) opt[k] = d; if (opt.size !== 8) opt.size = 5;
 const rules = () => ({ mode: opt.mode, level: opt.level, style: opt.style, map: opt.map, size: opt.size, twist: opt.twist });
 const save = () => { try { localStorage.setItem('dustline', JSON.stringify(opt)); } catch {} };
@@ -35,33 +35,38 @@ function scenery() {
 function choices(el, list, key, after) {
   $(el).replaceChildren(...list.map(([v, name, about]) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.id = `${el}-${v}`; if (about) { const s = document.createElement('strong'), t = document.createElement('span'); s.textContent = name; t.textContent = about; b.append(s, t); } else b.textContent = name; b.setAttribute('aria-checked', opt[key] === v); b.onclick = () => { opt[key] = v; save(); for (const c of $(el).children) c.setAttribute('aria-checked', c === b); after?.(); }; return b; }));
 }
+const SHOWN = ['gun'];                                         // modes offered in the menus. Add 'bomb', 'tdm', 'coop', 'royale', 'point' or 'outbreak' to bring them back
+if (!SHOWN.includes(opt.mode)) opt.mode = SHOWN[0]; if (opt.twist === 'snipers' && opt.mode === 'gun') opt.twist = 'none';
 const words = { mode: MODES, style: STYLES, map: MAPS, twist: TWISTS }, named = o => Object.entries(o).map(([k, v]) => [k, v.name]);
-const LISTS = { mode: named(MODES), map: named(MAPS), size: [[5, '5 against 5'], [8, '8 against 8']], style: named(STYLES), level: [[0, 'Easy'], [1, 'Normal'], [2, 'Hard']], twist: named(TWISTS) };
-const note = () => { $('note').textContent = MODES[opt.mode].about; $('note2').textContent = `${MAPS[opt.map].name}: ${MAPS[opt.map].about}`; };
-const menuMap = () => { note(); if (state !== 'menu' || M.MAP === MAPS[opt.map]) return; $('play').disabled = true; $('play').textContent = 'Loading map'; setTimeout(async () => { if (state === 'menu') { M.loadMap(opt.map); scenery(); await surfacesReady(); } $('play').disabled = false; $('play').textContent = 'Play'; }, 40); };
+const LISTS = { mode: named(MODES).filter(([k]) => SHOWN.includes(k)), map: named(MAPS), size: [[5, '10 players'], [8, '16 players']], style: named(STYLES), level: [[0, 'Easy'], [1, 'Normal'], [2, 'Hard']], twist: named(TWISTS).filter(([k]) => k !== 'snipers' || SHOWN.length > 1) };
+const note = () => { $('pick').textContent = MODES[opt.mode].name; $('note').textContent = MODES[opt.mode].about; $('note2').textContent = MAPS[opt.map].about; };
+const menuMap = () => { note(); if (state !== 'menu' || M.MAP === MAPS[opt.map]) return; $('begin1').disabled = true; $('begin1').textContent = 'Loading map'; setTimeout(async () => { if (state === 'menu') { M.loadMap(opt.map); scenery(); await surfacesReady(); } $('begin1').disabled = false; $('begin1').textContent = 'Start match'; }, 40); };
+// The menu opens on three buttons; Play leads to the match options
+const screen = k => { $('homeView').hidden = k !== 'home'; $('setupView').hidden = k !== 'setup'; $('menu').scrollTop = 0; };
 // The same settings appear in the menu and in a room, and both change the same options
 function selects(prefix, after) { for (const [key, list] of Object.entries(LISTS)) { const el = $(prefix + key); if (!el) continue; el.replaceChildren(...list.map(([v, n]) => { const o = document.createElement('option'); o.value = v; o.textContent = n; return o; })); el.value = opt[key]; el.onchange = () => { opt[key] = typeof opt[key] === 'number' ? +el.value : el.value; save(); after(); }; } }
-const modeButtons = () => choices('modes', LISTS.mode, 'mode', note);
+const modeButtons = () => { choices('modes', LISTS.mode, 'mode', note); $('modes').hidden = SHOWN.length < 2; choices('maps', LISTS.map, 'map', menuMap); };
 modeButtons(); selects('m-', menuMap); choices('views', [['first', 'First person'], ['third', 'Third person']], 'view', () => { third = opt.view === 'third'; }); note();
 const KEYS = [['W A S D', 'Move'], ['Mouse', 'Look, fire, right button to aim'], ['Shift', 'Walk quietly, or sprint in Fast'], ['C', 'Crouch or slide'], ['Space', 'Jump'], ['1 2 3 4', 'Guns, pistol, knife (or wheel)'], ['R', 'Reload'], ['E', 'Swap weapon, plant, defuse'], ['G', 'Grenade'], ['V', 'First or third person'], ['X', 'Mark a spot, bots go there'], ['Tab', 'Scores']];
 for (const [k, d] of KEYS) { const a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = k; b.textContent = d; $('keys').append(a, b); } if (TOUCH) $('keys').hidden = true;
 const record = () => { $('record').textContent = opt.played ? `Your record: ${opt.won} wins in ${opt.played} matches, ${opt.kills} kills, best match ${opt.best}.` : ''; };
-for (const k of ['sens', 'aimSens', 'vol']) { $(k).value = opt[k]; $(k).oninput = () => { opt[k] = +$(k).value; Sound.vol = opt.vol; save(); }; } for (const k of ['help', 'sharp']) { $(k).checked = opt[k]; $(k).onchange = () => { opt[k] = $(k).checked; detail = 1; save(); resize(); }; } Sound.vol = opt.vol;
+for (const k of ['sens', 'aimSens', 'vol']) { $(k).value = opt[k]; $(k).oninput = () => { opt[k] = +$(k).value; Sound.vol = opt.vol; save(); }; } for (const k of ['help', 'auto', 'pad', 'sharp']) { $(k).checked = opt[k]; $(k).onchange = () => { opt[k] = $(k).checked; detail = 1; save(); resize(); document.body.classList.toggle('pad', opt.pad); }; } document.body.classList.toggle('pad', opt.pad); $('padRow').hidden = !TOUCH; Sound.vol = opt.vol;
 
 function lock() { if (TOUCH) return; try { const p = $('view').requestPointerLock?.(); p?.catch?.(() => {}); } catch {} }
 function start() { play(new Sim(rules()), 0); }
 const skin = e => sim.ffa ? (e === me ? 0 : 1) : e.hunter ? 2 : e.side;
 function play(game, id) {
-  Sound.start(); clearView(); scenery(); sim = game; me = sim.ents[id]; mode = sim.mode; style = sim.set.style; pings = []; input = me.input; yaw = me.yaw; pitch = 0; third = opt.view === 'third'; state = 'play'; watch = null;
+  Sound.start(); showSquad(false); baked = false; cam.clearViewOffset(); clearView(); scenery(); sim = game; me = sim.ents[id]; mode = sim.mode; style = sim.set.style; pings = []; input = me.input; yaw = me.yaw; pitch = 0; third = opt.view === 'third'; state = 'play'; watch = null;
   bodies = sim.ents.map(e => { const s = new Soldier(skin(e)); s.act.Idle.time = s.act.Run.time = Math.random(); scene.add(s.root); return s; }); arms = new ViewModel(skin(me)); arms.scene.environment = scene.environment;
   if (!opt.sharp) blobs = sim.ents.map(() => { const m = new THREE.Mesh(new THREE.CircleGeometry(.42, 18), new THREE.MeshBasicMaterial({ color: 0x3c220e, transparent: true, opacity: .4, depthWrite: false })); m.rotation.x = -Math.PI / 2; scene.add(m); return m; });
-  bomb.visible = false; $('feed').replaceChildren(); $('banner').hidden = true; for (const p of ['menu', 'pause', 'board', 'lobby']) $(p).hidden = true; $('hud').hidden = false; $('touch').hidden = !TOUCH; $('ammo').hidden = TOUCH; dropStick(); if (TOUCH) wide(); lock(); handle();
+  bomb.visible = false; $('feed').replaceChildren(); $('banner').hidden = true; for (const p of ['menu', 'pause', 'board', 'lobby']) $(p).hidden = true; $('hud').hidden = false; $('touch').hidden = !TOUCH; $('ammo').hidden = TOUCH; dropStick(); dropLook(); if (TOUCH) wide(); lock(); handle();
 }
 function clearView() { for (const s of bodies) { scene.remove(s.root); s.mixer.stopAllAction(); } for (const m of blobs) scene.remove(m); for (const m of [...lootView.values(), ...nadeView.values()]) scene.remove(m); bodies = []; blobs = []; lootView.clear(); nadeView.clear(); fx.clear(); bomb.visible = wall.visible = zoneMark.visible = false; Sound.wind(0); $('mark').hidden = $('sky').hidden = true; }
-function toMenu() { room?.close(); room = null; state = 'menu'; modeButtons(); selects('m-', menuMap); clearView(); sim = null; me = null; $('hud').hidden = true; for (const p of ['pause', 'board', 'lobby']) $(p).hidden = true; $('menu').hidden = false; record(); menuMap(); if (document.pointerLockElement) document.exitPointerLock(); }
-function pause() { if (state !== 'play') return; state = 'pause'; $('board').hidden = true; $('pause').hidden = false; Object.assign(input, { fire: false, mx: 0, mz: 0, ads: false }); keys.clear(); if (TOUCH) { dropStick(); drags.clear(); for (const k of ['fireL', 'fireR', 'use', 'jump']) tch[k] = false; for (const q of ['tFire', 'tFire2', 'tUse', 'tJump']) $(q).classList.remove('on'); } if (document.pointerLockElement) document.exitPointerLock(); }
-function resume() { $('pause').hidden = true; state = 'play'; Sound.start(); lock(); }
-$('play').onclick = start; $('again').onclick = () => room ? room.toLobby() : start(); $('resume').onclick = resume; $('quit').onclick = $('home').onclick = toMenu;
+function toMenu() { room?.close(); room = null; state = 'menu'; modeButtons(); selects('m-', menuMap); screen('home'); clearView(); baked = false; showSquad(true); sim = null; me = null; $('hud').hidden = true; for (const p of ['pause', 'board', 'lobby']) $(p).hidden = true; $('menu').hidden = false; record(); menuMap(); if (document.pointerLockElement) document.exitPointerLock(); }
+function pause() { if (state !== 'play') return; state = 'pause'; sheet(false); $('board').hidden = true; $('pause').hidden = false; Object.assign(input, { fire: false, mx: 0, mz: 0, ads: false }); keys.clear(); if (TOUCH) { dropStick(); dropLook(); drags.clear(); for (const k of ['fireL', 'fireR', 'use', 'jump']) tch[k] = false; for (const q of ['tFire', 'tFire2', 'tUse', 'tJump']) $(q).classList.remove('on'); } if (document.pointerLockElement) document.exitPointerLock(); }
+function resume() { if (state !== 'pause') { $('pause').hidden = true; $('menu').hidden = false; return; } $('pause').hidden = true; state = 'play'; Sound.start(); lock(); }
+const sheet = menu => { $('pauseTitle').textContent = menu ? 'Settings' : 'Paused'; $('resume').textContent = menu ? 'Done' : 'Resume'; $('quit').hidden = menu; };
+$('play').onclick = () => screen('setup'); $('back').onclick = () => screen('home'); $('begin1').onclick = start; $('settings').onclick = () => { sheet(true); $('menu').hidden = true; $('pause').hidden = false; }; $('again').onclick = () => room ? room.toLobby() : start(); $('resume').onclick = resume; $('quit').onclick = $('home').onclick = toMenu;
 let locked = false; document.addEventListener('pointerlockchange', () => { const now = !!document.pointerLockElement; if (locked && !now) pause(); locked = now; }); addEventListener('blur', () => { if (!TOUCH) pause(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
 function board(done) {
@@ -93,8 +98,15 @@ addEventListener('mouseup', e => { if (e.button === 0) keys.delete('fire'); if (
 addEventListener('wheel', e => { if (state === 'play') cycle(Math.sign(e.deltaY)); }, { passive: true });
 
 // ---------- touch ----------
-// Laid out like PUBG Mobile: a stick that appears under the left thumb, look by swiping anywhere on the right,
-// and fire buttons on both sides that also turn the view while held.
+// Laid out like a game controller: the left thumb moves, the right thumb has a clear space with a look stick, and the
+// buttons sit around that space. With `opt.pad` off, the right side is swipe-only. Fire buttons also turn while held.
+const looker = { id: null, cx: 0, cy: 0, x: 0, y: 0, full: 0 }, SPAN = 54; let onFoe = 0, sight = 0;
+const dropLook = () => { looker.id = null; looker.x = looker.y = looker.full = 0; const el = $('look'); el.className = ''; el.style.transform = el.firstElementChild.style.transform = ''; };
+// Holding the look stick to one side keeps turning, faster the further it is pushed; near an enemy it slows down
+function lookStick(dt) {
+  const l = Math.hypot(looker.x, looker.y); if (l < .2) { looker.full = 0; return; } const s = Math.min(1, (l - .2) / .75) ** 1.5; looker.full = l > .9 ? Math.min(1, looker.full + dt * 2) : 0;
+  const k = s * (1 + looker.full * .5) * (onFoe ? .55 : 1) * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74 * dt; yaw -= looker.x / l * k * 3; pitch = Math.max(-1.4, Math.min(1.4, pitch - looker.y / l * k * 1.7)); look[0] += looker.x / l * k * 2; look[1] += looker.y / l * k; swiped = performance.now();
+}
 const stick = { id: null, x: 0, y: 0, cx: 0, cy: 0, lock: false }, tch = { fireL: false, fireR: false, use: false, jump: false, aim: false, duck: false }, drags = new Map(), REACH = 52;
 const dropStick = () => { stick.id = null; stick.x = stick.y = 0; stick.lock = false; $('stick').style.transform = $('stick').firstElementChild.style.transform = ''; $('stick').className = ''; $('runLock').hidden = true; };
 const toggle = (id, k, v) => { tch[k] = v; $(id).classList.toggle('on', v); };
@@ -113,13 +125,21 @@ if (TOUCH) {
     const room = Math.max(1, Math.min(1.6, 480 / (innerWidth * .58))), dx = (e.clientX - d.x) * room, dy = (e.clientY - d.y) * room, dt = Math.max(4, e.timeStamp - d.t), v = Math.hypot(dx, dy) / dt; d.v = d.v < 0 ? v : d.v + (v - d.v) * (1 - Math.exp(-dt / 25));
     const extra = Math.min(1.7, Math.max(0, d.v - .15) * 2.4), gain = 1 + extra * (input.ads ? .4 : 1); turn(dx * gain, dy * .6 * gain, .0085); swiped = performance.now(); d.x = e.clientX; d.y = e.clientY; d.t = e.timeStamp;
   };
+  const moveLook = e => {
+    const far = Math.hypot(looker.x, looker.y), dx = e.clientX - looker.px, dy = e.clientY - looker.py; looker.px = e.clientX; looker.py = e.clientY;
+    let x = e.clientX - looker.cx, y = e.clientY - looker.cy; const l = Math.hypot(x, y) || 1, over = Math.max(0, 1 - SPAN * 1.35 / l); looker.cx += x * over; looker.cy += y * over; x -= x * over; y -= y * over;   // the stick follows a thumb that slides away
+    const m = Math.max(SPAN, Math.hypot(x, y)); looker.x = x / m; looker.y = y / m;
+    if ((Math.hypot(looker.x, looker.y) > far || l > SPAN) && dx * x + dy * y > 0) turn(dx, dy * .6, .0085);   // pushing outwards also moves the view directly, so small aim changes are exact
+    $('look').firstElementChild.style.transform = `translate(${looker.x * SPAN}px,${looker.y * SPAN}px)`; swiped = performance.now();
+  };
   const grab = e => drags.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, v: -1 });
   addEventListener('pointerdown', e => {
     if (state !== 'play' || e.target.closest('button,.sheet')) return;
-    if (e.clientX < innerWidth * .42 && stick.id === null) { const el = $('stick'); el.style.transform = ''; const q = el.getBoundingClientRect(); stick.id = e.pointerId; stick.cx = Math.max(62, e.clientX); stick.cy = Math.min(innerHeight - 62, e.clientY); el.style.transform = `translate(${stick.cx - q.x - q.width / 2}px,${stick.cy - q.y - q.height / 2}px)`; moveStick(e); } else grab(e);
+    if (e.clientX < innerWidth * .42 && stick.id === null) { const el = $('stick'); el.style.transform = ''; const q = el.getBoundingClientRect(); stick.id = e.pointerId; stick.cx = Math.max(62, e.clientX); stick.cy = Math.min(innerHeight - 62, e.clientY); el.style.transform = `translate(${stick.cx - q.x - q.width / 2}px,${stick.cy - q.y - q.height / 2}px)`; moveStick(e); }
+    else if (opt.pad && looker.id === null && e.clientX > innerWidth * .5) { const el = $('look'); el.style.transform = ''; const q = el.getBoundingClientRect(); looker.id = e.pointerId; looker.cx = looker.px = e.clientX; looker.cy = looker.py = e.clientY; looker.x = looker.y = 0; el.className = 'held'; el.style.transform = `translate(${e.clientX - q.x - q.width / 2}px,${e.clientY - q.y - q.height / 2}px)`; } else grab(e);
   });
-  addEventListener('pointermove', e => { if (state !== 'play') return; if (e.pointerId === stick.id) return moveStick(e); const d = drags.get(e.pointerId); if (d) swipe(e, d); });
-  const up = e => { drags.delete(e.pointerId); if (e.pointerId !== stick.id) return; if (stick.lock) { stick.id = null; stick.x = 0; stick.y = -1; $('stick').style.transform = ''; $('stick').className = 'run'; } else dropStick(); };
+  addEventListener('pointermove', e => { if (state !== 'play') return; if (e.pointerId === stick.id) return moveStick(e); if (e.pointerId === looker.id) return moveLook(e); const d = drags.get(e.pointerId); if (d) swipe(e, d); });
+  const up = e => { drags.delete(e.pointerId); if (e.pointerId === looker.id) return dropLook(); if (e.pointerId !== stick.id) return; if (stick.lock) { stick.id = null; stick.x = 0; stick.y = -1; $('stick').style.transform = ''; $('stick').className = 'run'; } else dropStick(); };
   addEventListener('pointerup', up); addEventListener('pointercancel', up); for (const n of ['touchmove', 'gesturestart', 'dblclick']) document.addEventListener(n, e => { if (state === 'play') e.preventDefault(); }, { passive: false });
   const press = (id, fn) => $(id).addEventListener('pointerdown', e => { if (state === 'play') { grab(e); fn(); } }), hold = (id, k) => { press(id, () => toggle(id, k, true)); for (const n of ['pointerup', 'pointercancel']) $(id).addEventListener(n, () => toggle(id, k, false)); };
   hold('tFire', 'fireR'); hold('tFire2', 'fireL'); hold('tJump', 'jump'); hold('tUse', 'use'); press('tAim', () => toggle('tAim', 'aim', !tch.aim)); press('tDuck', () => toggle('tDuck', 'duck', !tch.duck)); press('tLoad', () => { input.reload = true; }); press('tNade', () => { input.nade = true; }); press('tView', flip); press('tMark', mark); $('tPause').onclick = pause;
@@ -128,17 +148,26 @@ if (TOUCH) {
 let swiped = 0;
 function weaponBar() { [...$('bar').children].forEach((b, i) => { const w = me.guns[i], g = w && GUNS[w.id]; b.hidden = !w; if (!w) return; const q = g.name.replace(/^\S+ (?=\S)/, ''), n = q[0].toUpperCase() + q.slice(1), a = g.mag ? me.reload > 0 && i === me.slot ? '...' : `${w.ammo}${w.spare > 900 ? '' : ' / ' + w.spare}` : ''; if (b.firstChild.textContent !== n) b.firstChild.textContent = n; if (b.lastChild.textContent !== a) b.lastChild.textContent = a; b.classList.toggle('on', i === me.slot); }); }
 
+// Fires by itself while an enemy is under the crosshair and in the open
+function autoFire(dt) {
+  const w = me.guns[me.slot], g = GUNS[w.id], ey = me.y + eyeHeight(me), c = Math.cos(input.pitch), dx = -Math.sin(input.yaw) * c, dy = Math.sin(input.pitch), dz = -Math.cos(input.yaw) * c;
+  let far = g.reach || (g.pellets ? 20 : 90); if (sim.storm.state === 'on' && !sim.ring) far = Math.min(far, 18); if (g.scope && !input.ads) far = Math.min(far, 7);
+  const wall = M.trace(me.x, ey, me.z, dx, dy, dz, far), max = wall ? wall.d : far, hit = sim.ents.some(e => e.alive && sim.foe(me, e) && sim.hitBody(e, me.x, ey, me.z, dx, dy, dz, max, g.reach ? .3 : .08));
+  sight = hit ? sight + dt : 0; if (sight > .1) input.fire = g.semi && w.ammo ? !me.held && me.cool <= 0 : true;
+}
 function readInput(dt) {
   const k = c => keys.has(c); if (k('ArrowLeft')) yaw += dt * 2.2; if (k('ArrowRight')) yaw -= dt * 2.2; if (k('ArrowUp')) pitch += dt * 1.4; if (k('ArrowDown')) pitch -= dt * 1.4;
   input.mx = (k('KeyD') ? 1 : 0) - (k('KeyA') ? 1 : 0) + stick.x; input.mz = (k('KeyS') ? 1 : 0) - (k('KeyW') ? 1 : 0) + stick.y; input.fire = k('fire') || tch.fireL || tch.fireR; input.jump = k('Space') || tch.jump; input.crouch = k('KeyC') || tch.duck; input.walk = k('ShiftLeft') || k('ShiftRight') || (style === 'fast' && stick.y < -.85 && Math.abs(stick.x) < .5); input.ads = (k('aim') || tch.aim) && !!GUNS[me.guns[me.slot].id].zoom && !me.reload; input.use = k('KeyE') || tch.use;
-  if (opt.help && me.alive) {                                  // gentle pull towards an enemy already near the crosshair
+  if (looker.id !== null) lookStick(dt);
+  if (me.alive && (opt.help || opt.pad)) {                                  // gentle pull towards an enemy already near the crosshair
     let best = null, bs = TOUCH ? .12 : .05; for (const e of sim.ents) if (e.alive && sim.foe(me, e)) { const dx = e.x - me.x, dz = e.z - me.z, d = Math.hypot(dx, dz); if (d > 60) continue; const py = Math.atan2(e.y + eyeHeight(e) - .35 - me.y - eyeHeight(me), d); let a = (Math.atan2(-dx, -dz) - yaw) % (Math.PI * 2); if (a > Math.PI) a -= Math.PI * 2; if (a < -Math.PI) a += Math.PI * 2; const s = Math.hypot(a, py - pitch); if (s < bs && M.canSee(me.x, me.y + eyeHeight(me), me.z, e.x, e.y + 1.3, e.z)) { bs = s; best = [a, py - pitch]; } }
-    if (best) { const r = Math.min(1, dt * (input.fire ? 7 : 3)) * (performance.now() - swiped < 90 ? .25 : 1); yaw += best[0] * r; pitch += best[1] * r; }
+    onFoe = best ? 1 : 0; if (best && opt.help) { const r = Math.min(1, dt * (input.fire ? 7 : 3)) * (performance.now() - swiped < 90 ? .25 : 1); yaw += best[0] * r; pitch += best[1] * r; }
   }
   if (third && me.alive) {                                     // shoot at what the camera is pointing at
     const f = V(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)), c = cam.position, h = M.trace(c.x, c.y, c.z, f.x, f.y, f.z, 120); let d = h ? h.d : 120; for (const e of sim.ents) if (e.alive && sim.foe(me, e)) { const b = sim.hitBody(e, c.x, c.y, c.z, f.x, f.y, f.z, d, 0); if (b) d = b.d; } d = Math.max(d, 4.5);
     const tx = c.x + f.x * d - me.x, ty = c.y + f.y * d - me.y - eyeHeight(me), tz = c.z + f.z * d - me.z; input.yaw = Math.atan2(-tx, -tz); input.pitch = Math.atan2(ty, Math.hypot(tx, tz));
   } else { input.yaw = yaw; input.pitch = pitch; }
+  if (opt.auto && me.alive && !input.fire) autoFire(dt);
 }
 
 // ---------- what happened this step ----------
@@ -244,9 +273,17 @@ function things(t) {
   const up = new Set(sim.nades.map(n => n.id)); for (const n of sim.nades) { let m = nadeView.get(n.id); if (!m) { m = makeNade(); scene.add(m); nadeView.set(n.id, m); } m.position.set(n.x, n.y, n.z); m.rotation.set(t * 9, t * 6, 0); } for (const [id, m] of nadeView) if (!up.has(id)) { scene.remove(m); nadeView.delete(id); }
   const b = sim.bomb; bomb.visible = b.state === 'planted' || b.state === 'dropped' || b.state === 'safe'; if (bomb.visible) { bomb.position.set(b.x, b.y, b.z); bomb.userData.lamp.visible = b.state === 'planted' && (b.t * (b.t > 10 ? 1 : b.t > 4 ? 2 : 5)) % 1 > .6; }
 }
-const MENU = { town: { at: [47, 4.2, 47], tilt: -.035, yaw: .3 }, port: { at: [47, 5, 58], tilt: -.05, yaw: .3 }, fort: { at: [47, 5, 58], tilt: -.05, yaw: .3 } };
+// Behind the menu: three soldiers standing in the chosen map
+const MENU = { town: { at: [42, 47], yaw: 0 }, port: { at: [12, 40], yaw: -.9 }, fort: { at: [42, 47], yaw: .2 } }, POSE = [['rifle', 0, 0, 3.3, -.5], ['sniper', 1, -1.25, 4.3, .55], ['shotgun', 2, 1.3, 4.5, -.75]]; let squad = [];
+function showSquad(on) { if (!on) { for (const q of squad) scene.remove(q.s.root); squad = []; } else if (!squad.length) squad = POSE.map(([gun, coat, side, ahead, turned]) => { const s = new Soldier(coat); s.act.Idle.time = Math.random() * 3; s.hold(gun); scene.add(s.root); return { s, side, ahead, turned, e: { vx: 0, vy: 0, vz: 0, y: 0, pitch: -.12, duck: 0, alive: true, ground: true, reload: 0, slideT: 0 } }; }); }
+function menuScene(dt) {
+  menuT += dt; const q = MENU[M.MAP.theme], calm = matchMedia('(prefers-reduced-motion:reduce)').matches, a = q.yaw + (calm ? 0 : Math.sin(menuT * .25) * .035), up = innerWidth < innerHeight, sn = Math.sin(q.yaw), cs = Math.cos(q.yaw);
+  cam.position.set(q.at[0], 1.35, q.at[1]); cam.rotation.set(.0, a, 0, 'YXZ'); setFov(up ? 58 : 44);
+  for (const m of squad) { m.e.x = q.at[0] - sn * m.ahead + cs * m.side; m.e.z = q.at[1] - cs * m.ahead - sn * m.side; m.e.y = M.heightAt(m.e.x, m.e.z); m.e.yaw = q.yaw + Math.PI + m.turned; m.s.update(m.e, dt, true); }
+  const r = $('menu').hidden ? null : $('menu').getBoundingClientRect(), w = innerWidth, h = innerHeight; cam.setViewOffset(w, h, r && !up ? -r.width / 2 : 0, r && up ? r.height / 2 : 0, w, h);   // keep them in the part the menu leaves free
+}
 function camera(dt) {
-  if (!sim) { menuT += dt; const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, a = calm ? .3 : Math.sin(menuT * .05) * .22 + .3; const q = MENU[M.MAP.theme]; cam.position.set(...q.at); cam.rotation.set(q.tilt, a - .3 + q.yaw, 0, 'YXZ'); setFov(62); return; }
+  if (!sim) return void menuScene(dt);
   shake *= Math.exp(-dt * 6); const g = GUNS[me.guns[me.slot].id], w = !me.alive && watch?.alive ? watch : null, z = me.alive && input.ads ? g.zoom || 1 : 1, wide = innerWidth < innerHeight ? 88 : 74; fov += (wide / (third && !g.scope ? 1 + (z - 1) * .6 : z) + (me.sprint ? 5 : 0) - fov) * Math.min(1, dt * 14); setFov(fov);
   const inside = me.alive && (!third || (g.scope && input.ads)); let e = w || me, y = w ? w.yaw : yaw, p = w ? w.pitch * .5 : me.alive ? pitch : -.35; const r = shake * .03; cam.rotation.set(p + (Math.random() - .5) * r, y + (Math.random() - .5) * r, 0, 'YXZ');
   if (inside) { const bob = me.ground ? Math.min(1, Math.hypot(me.vx, me.vz) / 5) * .022 : 0; cam.position.set(me.x, me.y + eyeHeight(me) + Math.abs(Math.sin(arms.t)) * bob, me.z); }
@@ -275,9 +312,9 @@ function loop(now) { requestAnimationFrame(loop); const dt = Math.min(.1, (now -
 const say = t => { $('roomNote').textContent = t; };
 selects('r-', () => { note(); room?.setup(rules()); });
 function lobby() {
-  if (sim) { state = 'menu'; clearView(); sim = null; me = null; $('hud').hidden = true; } state = 'lobby'; if (document.pointerLockElement) document.exitPointerLock(); for (const p of ['menu', 'pause', 'board']) $(p).hidden = true; $('lobby').hidden = false;
+  if (sim) { state = 'menu'; clearView(); baked = false; showSquad(true); sim = null; me = null; $('hud').hidden = true; } state = 'lobby'; if (document.pointerLockElement) document.exitPointerLock(); for (const p of ['menu', 'pause', 'board']) $(p).hidden = true; $('lobby').hidden = false;
   const on = !!room?.ready; $('door').hidden = on; $('inside').hidden = !on; if (!on) { $('nick').value = opt.name; return; }
-  $('code').textContent = room.code; for (const k of Object.keys(LISTS)) { $('r-' + k).value = room.set[k]; $('r-' + k).disabled = !room.hosting; } $('rNote').textContent = MODES[room.set.mode].about; $('begin').hidden = !room.hosting; const sides = SPLIT.has(room.set.mode); $('sideRow').hidden = !sides; for (const k of [0, 1]) $('side' + k).setAttribute('aria-checked', room.mySide === k);
+  $('code').textContent = room.code; for (const k of Object.keys(LISTS)) { $('r-' + k).value = room.set[k]; $('r-' + k).disabled = !room.hosting; } $('rModeRow').hidden = SHOWN.length < 2; $('rNote').textContent = MODES[room.set.mode].about; $('begin').hidden = !room.hosting; const sides = SPLIT.has(room.set.mode); $('sideRow').hidden = !sides; for (const k of [0, 1]) $('side' + k).setAttribute('aria-checked', room.mySide === k);
   $('crew').replaceChildren(...room.people.map(q => { const li = document.createElement('li'); li.textContent = q.name + (q.host ? ' (host)' : ''); if (sides) li.className = q.side ? 'them' : 'us'; return li; })); say(room.hosting ? 'Share the code. Bots fill any empty places.' : 'Waiting for the host to start.');
 }
 const openRoom = async (join) => {
@@ -289,10 +326,10 @@ for (const k of [0, 1]) $('side' + k).onclick = () => { opt.side = k; save(); ro
 $('copy').onclick = async () => { const link = `${location.origin}${location.pathname}#${room.code}`; try { await navigator.clipboard.writeText(link); say('Link copied. Send it to your friends.'); } catch { say(link); } };
 const invited = cleanCode(location.hash);
 
-window.dustline = { get room() { return room; }, get state() { return state; }, hold: false, tick, start, get sim() { return sim; }, get me() { return me; }, input: () => input, aim: (y, p) => { yaw = y; pitch = p; }, view: v => { third = v; }, cam, renderer, opt, keys, scene, bodies: () => bodies, arms: () => arms, free: (x, y, z, ry, rx, f = 62) => { cam.position.set(x, y, z); cam.rotation.set(rx, ry, 0, 'YXZ'); setFov(f); cam.updateMatrixWorld(); renderer.clear(); renderer.render(scene, cam); } };
+window.dustline = { look: turn, get room() { return room; }, get state() { return state; }, hold: false, tick, start, get sim() { return sim; }, get me() { return me; }, input: () => input, aim: (y, p) => { yaw = y; pitch = p; }, view: v => { third = v; }, cam, renderer, opt, keys, scene, bodies: () => bodies, arms: () => arms, free: (x, y, z, ry, rx, f = 62) => { cam.position.set(x, y, z); cam.rotation.set(rx, ry, 0, 'YXZ'); setFov(f); cam.updateMatrixWorld(); renderer.clear(); renderer.render(scene, cam); } };
 (async () => {
   try {
     await new Promise(r => setTimeout(r, 30)); M.loadMap(opt.map); scenery(); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); resize(); $('play').textContent = 'Loading soldiers'; await Promise.all([loadSoldier(), surfacesReady()]);
-    state = 'menu'; record(); menuMap(); $('play').disabled = $('friends').disabled = false; $('play').textContent = 'Play'; if (invited.length === 6) { lobby(); $('joinCode').value = invited; say('You were invited. Type a name, then press Join.'); } requestAnimationFrame(loop);
-  } catch (err) { console.error(err); $('play').textContent = 'Could not load'; $('note').textContent = 'The game could not start. Check your connection, then reload the page.'; }
+    showSquad(true); state = 'menu'; record(); menuMap(); $('play').disabled = $('friends').disabled = false; $('play').textContent = 'Play'; if (invited.length === 6) { lobby(); $('joinCode').value = invited; say('You were invited. Type a name, then press Join.'); } requestAnimationFrame(loop);
+  } catch (err) { console.error(err); $('play').textContent = 'Could not load'; $('record').textContent = 'The game could not start. Check your connection, then reload the page.'; }
 })();

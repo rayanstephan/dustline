@@ -7,8 +7,8 @@
 <meta name="viewport" content="viewport-fit=cover,width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;800&family=Barlow:wght@500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=6">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./map.js":"./map.js?v=6","./maps.js":"./maps.js?v=6","./sim.js":"./sim.js?v=6","./town.js":"./town.js?v=6","./guns.js":"./guns.js?v=6","./soldier.js":"./soldier.js?v=6","./fx.js":"./fx.js?v=6","./net.js":"./net.js?v=6"}}</script>
+<link rel="stylesheet" href="style.css?v=7">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./map.js":"./map.js?v=7","./maps.js":"./maps.js?v=7","./sim.js":"./sim.js?v=7","./town.js":"./town.js?v=7","./guns.js":"./guns.js?v=7","./soldier.js":"./soldier.js?v=7","./fx.js":"./fx.js?v=7","./net.js":"./net.js?v=7"}}</script>
 </head>
 <body>
 <canvas id="view" aria-label="Game view"></canvas>
@@ -28,7 +28,7 @@
   <div id="vitals"><div><b id="hpn">100</b><span class="bar"><i id="hp"></i></span></div><div id="arm"><b id="arn">0</b><span class="bar"><i id="ar"></i></span></div></div>
   <div id="ammo"><span id="gun"></span><div><b id="mag">12</b><small id="spare"></small></div><span id="slots"></span></div>
   <div id="touch" hidden>
-    <div id="runLock" hidden>Run</div><div id="stick"><i></i></div><div id="bar"></div>
+    <div id="runLock" hidden>Run</div><div id="stick"><i></i></div><div id="look"><i></i></div><div id="bar"></div>
     <button id="tFire" aria-label="Fire"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21v-9c0-4 1.500-7.500 3-9.500 1.500 2 3 5.500 3 9.500v9z"/><path d="M8 18h8v3.500H8z"/></svg></button>
     <button id="tFire2" aria-label="Fire, left hand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21v-9c0-4 1.500-7.500 3-9.500 1.500 2 3 5.500 3 9.500v9z"/><path d="M8 18h8v3.500H8z"/></svg></button>
     <button id="tAim" aria-label="Aim"><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="l" cx="12" cy="12" r="7"/><path class="l" d="M12 1.500v7M12 15.500v7M1.500 12h7M15.500 12h7"/></svg></button>
@@ -41,13 +41,19 @@
 </div>
 
 <main id="menu">
-  <h1>Dustline</h1>
-  <div id="modes" role="radiogroup" aria-label="Mode"></div>
-  <p id="note"></p>
-  <div class="picks"><label>Map<select id="m-map"></select></label><label>Teams<select id="m-size"></select></label><label>Fights<select id="m-style"></select></label><label>Bots<select id="m-level"></select></label><label>Twist<select id="m-twist"></select></label></div>
-  <p id="note2"></p>
-  <div class="acts"><button id="play" class="go" disabled>Loading town</button><button id="friends" disabled>Play with friends</button></div>
-  <p id="record"></p>
+  <div id="homeView">
+    <h1>Dustline</h1>
+    <button id="play" class="go" disabled>Loading town</button><button id="friends" disabled>Play with friends</button><button id="settings">Settings</button>
+    <p id="record"></p>
+  </div>
+  <div id="setupView" hidden>
+    <button id="back" class="plain">Back</button>
+    <h2 id="pick"></h2><p id="note"></p>
+    <div id="modes" role="radiogroup" aria-label="Mode"></div>
+    <div id="maps" class="seg" role="radiogroup" aria-label="Map"></div><p id="note2"></p>
+    <div class="picks"><label>Players<select id="m-size"></select></label><label>Fights<select id="m-style"></select></label><label>Bots<select id="m-level"></select></label><label>Twist<select id="m-twist"></select></label></div>
+    <button id="begin1" class="go">Start match</button>
+  </div>
 </main>
 
 <section id="lobby" class="sheet" hidden>
@@ -60,14 +66,14 @@
   <div id="inside" hidden>
     <div class="codeRow"><b id="code"></b><button id="copy">Copy invite link</button></div>
     <div class="cols"><div><ul id="crew"></ul><div id="sideRow"><span>Your team</span><div class="seg" role="radiogroup" aria-label="Your team"><button id="side0" role="radio">Orange</button><button id="side1" role="radio">Blue</button></div></div></div>
-    <div class="picks"><label>Mode<select id="r-mode"></select></label><label>Map<select id="r-map"></select></label><label>Teams<select id="r-size"></select></label><label>Fights<select id="r-style"></select></label><label>Bots<select id="r-level"></select></label><label>Twist<select id="r-twist"></select></label><p id="rNote"></p></div></div>
+    <div class="picks"><label id="rModeRow">Mode<select id="r-mode"></select></label><label>Map<select id="r-map"></select></label><label>Players<select id="r-size"></select></label><label>Fights<select id="r-style"></select></label><label>Bots<select id="r-level"></select></label><label>Twist<select id="r-twist"></select></label><p id="rNote"></p></div></div>
     <button id="begin" class="go">Start match</button>
   </div>
   <p id="roomNote" aria-live="polite"></p><button id="leave" class="plain">Main menu</button>
 </section>
 
 <section id="pause" class="sheet" hidden>
-  <h2>Paused</h2>
+  <h2 id="pauseTitle">Paused</h2>
   <div class="row"><span>View</span><div id="views" class="seg" role="radiogroup" aria-label="View"></div></div>
   <div class="cols">
     <div>
@@ -75,6 +81,8 @@
       <label for="aimSens">Look speed while aiming</label><input id="aimSens" type="range" min="0.2" max="2.5" step="0.1">
       <label for="vol">Sound</label><input id="vol" type="range" min="0" max="1" step="0.05">
       <label class="tick"><input id="help" type="checkbox"> Aim help</label>
+      <label class="tick"><input id="auto" type="checkbox"> Auto fire when aiming at an enemy</label>
+      <label class="tick" id="padRow"><input id="pad" type="checkbox"> Right thumb stick (off: swipe)</label>
       <label class="tick"><input id="sharp" type="checkbox"> High detail</label>
     </div>
     <dl id="keys"></dl>
@@ -87,6 +95,6 @@
   <div class="scroll"><table><thead><tr><th>Player</th><th>Kills</th><th>Deaths</th><th>Points</th></tr></thead><tbody id="rows"></tbody></table></div>
   <p id="waiting" hidden>Waiting for the host to go back to the room.</p><div id="after" hidden><button id="again" class="go">Play again</button><button id="home" class="plain">Main menu</button></div>
 </section>
-<script type="module" src="main.js?v=6"></script>
+<script type="module" src="main.js?v=7"></script>
 </body>
 </html>
