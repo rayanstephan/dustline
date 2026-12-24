@@ -8,18 +8,20 @@ import { Ragdoll } from './physics.js';
 
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
 const v1 = V(), v2 = V(), v3 = V(), v4 = V(), v5 = V(), q1 = Q(), q2 = Q(), q3 = Q();
-let base = null, clips = {}, skins = [], armGeo = null;
+let base = null, clips = {}, skins = [], armSkins = [], armGeo = null;
 
-export async function loadSoldier() {
-  const pic = (src, srgb) => new THREE.TextureLoader().loadAsync(`surfaces/${src}.webp`).then(t => { t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; });
-  const [buf, normalMap, worn, ...looks] = await Promise.all([fetch('soldier.glb').then(r => { if (!r.ok) throw new Error('soldier ' + r.status); return r.arrayBuffer(); }), pic('soldier-n'), pic('soldier-r'), pic('soldier-0', true), pic('soldier-1', true), pic('soldier-2', true), loadGuns()]);
+export async function loadSoldier(sharp = false) {
+  const px = sharp ? 2048 : 1024, pic = (src, srgb, uv = 0) => new THREE.TextureLoader().loadAsync(`surfaces/${src}.webp`).then(t => { t.flipY = false; t.channel = uv; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; });
+  const [buf, normalMap, worn, ...looks] = await Promise.all([fetch('operator.glb').then(r => { if (!r.ok) throw new Error('soldier ' + r.status); return r.arrayBuffer(); }), pic(`soldier-n-${px}`), pic('soldier-r'), ...[0, 1, 2].map(k => pic(`soldier-${k}-${px}`, true)), loadGuns(sharp)]);
   const gltf = await new GLTFLoader().parseAsync(buf, ''); base = gltf.scene; for (const a of gltf.animations) clips[a.name] = a;
   // One set of camouflage gear per side: desert, urban blue and the red of the hunters
-  skins = looks.slice(0, 3).map(map => new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: worn, metalnessMap: worn, roughness: 1, metalness: 1 }));
-  const visor = new THREE.MeshStandardMaterial({ color: 0x23201c, roughness: .12, metalness: .9, envMapIntensity: 1.3 });
-  base.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = o.receiveShadow = true; if (/visor/i.test(o.name)) { o.material = visor; o.userData.visor = true; } } });
+  skins = looks.slice(0, 3).map(map => new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: worn, roughness: 1, metalness: 0 }));
+  // Your own hands fill the screen, so they get a sharper sheet of their own (second set of texture coordinates)
+  const [feel, ...sleeves] = await Promise.all([pic('arms-n', false, 1), ...[0, 1, 2].map(k => pic(`arms-${k}`, true, 1))]);
+  armSkins = sleeves.map(map => new THREE.MeshStandardMaterial({ map, normalMap: feel, roughness: .82, metalness: 0 }));
+  base.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = o.receiveShadow = true; } });
   // Arms only, for the first person view
-  base.traverse(o => { if (!o.isSkinnedMesh || o.userData.visor) return; const g = o.geometry, idx = g.index.array, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, keep = o.skeleton.bones.map(b => /(ForeArm|Hand)/.test(b.name) || /(Left|Right)Arm$/.test(b.name)), out = [];
+  base.traverse(o => { if (!o.isSkinnedMesh) return; const g = o.geometry, idx = g.index.array, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, keep = o.skeleton.bones.map(b => /(ForeArm|Hand)/.test(b.name) || /(Left|Right)Arm$/.test(b.name)), out = [];
     const arm = i => { let s = 0; for (const k of ['getX', 'getY', 'getZ', 'getW']) if (keep[si[k](i)]) s += sw[k](i); return s > .6; }; for (let i = 0; i < idx.length; i += 3) if (arm(idx[i]) && arm(idx[i + 1]) && arm(idx[i + 2])) out.push(idx[i], idx[i + 1], idx[i + 2]); armGeo = g.clone(); armGeo.setIndex(out); });
 }
 
@@ -37,31 +39,37 @@ function reach(a, b, c, target, pole) {                    // two-bone limb: sho
   v3.copy(pa).addScaledVector(dir, d); aimBone(b, v1.subVectors(pc, pb), v2.subVectors(v3, pb));
 }
 
+const FIST = [1.05, 1.25, .7], TRIGGER = [.45, .75, .4], CRADLE = [.6, .8, .5], WRAP = [.85, 1, .6], THUMB_R = [.1, .3, .4], THUMB_L = [0, .1, .1];   // how far the three joints of a finger bend
 export class Soldier {
   constructor(skin, armsOnly = false) {
     this.root = new THREE.Group(); this.fig = clone(base); this.root.add(this.fig); this.b = {}; this.guns = {}; this.gun = null; this.arms = armsOnly;
-    this.fig.traverse(o => { if (o.isBone || /HeadTop/.test(o.name)) this.b[o.name.replace(/^mixamorig:?/, '')] = o; if (o.isSkinnedMesh) { if (!o.userData.visor) { o.material = skins[skin]; if (armsOnly) o.geometry = armGeo; } else if (armsOnly) o.visible = false; if (armsOnly) o.castShadow = false; } });
+    this.fig.traverse(o => { if (o.isBone || /HeadTop/.test(o.name)) this.b[o.name.replace(/^mixamorig:?/, '')] = o; if (o.isSkinnedMesh) { o.material = (armsOnly ? armSkins : skins)[skin]; if (armsOnly) { o.geometry = armGeo; o.castShadow = false; } } });
     this.mixer = new THREE.AnimationMixer(this.fig); this.act = {}; for (const n of ['Idle', 'Walk', 'Run']) { const a = this.mixer.clipAction(clips[n]); a.play(); a.weight = n === 'Idle' ? 1 : 0; this.act[n] = a; }
     this.hips = 0; this.w = [1, 0, 0]; this.dead = 0; this.kick = 0; this.fall = 0; this.fingers = [];
     this.mixer.update(0); this.trunk = ['Spine', 'Spine1', 'Spine2'].map(n => [this.b[n], this.b[n].quaternion.clone()]);
-    for (const s of ['Left', 'Right']) for (const f of ['Index', 'Middle', 'Ring', 'Pinky']) for (const k of [1, 2, 3]) { const b = this.b[`${s}Hand${f}${k}`]; if (b) this.fingers.push([b, b.quaternion.clone(), k, s]); }
-    for (const [b, q, k, s] of this.fingers) b.quaternion.copy(q).multiply(q1.setFromAxisAngle(v1.set(0, 0, s === 'Left' ? 1 : -1), k === 1 ? .8 : 1.05));
+    // Which way each finger bends: towards the palm, whatever way its bone happens to be built
+    this.root.updateMatrixWorld(true); const at = n => V().setFromMatrixPosition(this.b[n].matrixWorld);
+    for (const s of ['Left', 'Right']) { const o = at(s + 'Hand'), d = at(s + 'HandMiddle1').sub(o).normalize(), across = at(s + 'HandIndex1').sub(at(s + 'HandPinky1')), axis = across.addScaledVector(d, -across.dot(d)).normalize().multiplyScalar(s === 'Left' ? 1 : -1).negate();
+      for (const f of ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb']) for (const k of [1, 2, 3]) { const b = this.b[`${s}Hand${f}${k}`]; if (b) this.fingers.push([b, b.quaternion.clone(), axis.clone().applyQuaternion(b.getWorldQuaternion(Q()).invert()).normalize(), s, f, k]); } }
     if (armsOnly) { this.mixer.update(0); } this.root.traverse(o => { o.userData.soldier = this; });
   }
-  wear(k, size = 1) { if (this.skin !== k) { this.skin = k; this.fig.traverse(o => { if (o.isSkinnedMesh && !o.userData.visor) o.material = skins[k]; }); } if (this.root.scale.x !== size) this.root.scale.setScalar(size); }
-  hold(id, gold) { const key = id + (gold ? '*' : ''); if (this.gunId === key) return; if (this.gun) this.gun.visible = false; this.gunId = key; const g = this.guns[key] ||= makeGun(id, gold); if (!g.parent) this.root.add(g); g.visible = true; this.gun = g; this.draw = 1; }
+  wear(k, size = 1) { if (this.skin !== k) { this.skin = k; this.fig.traverse(o => { if (o.isSkinnedMesh) o.material = (this.arms ? armSkins : skins)[k]; }); } if (this.root.scale.x !== size) this.root.scale.setScalar(size); }
+  hold(id, gold) { const key = id + (gold ? '*' : ''); if (this.gunId === key) return; if (this.gun) this.gun.visible = false; this.gunId = key; const g = this.guns[key] ||= makeGun(id, gold); if (!g.parent) this.root.add(g); g.visible = true; this.gun = g; this.draw = 1; this.curl(g.userData); }
+  curl(info) {                                           // close the fingers round what they hold, with the first finger on the trigger
+    for (const [b, q, axis, s, f, k] of this.fingers) { const bend = f === 'Thumb' ? (s === 'Left' ? THUMB_L : THUMB_R) : s === 'Left' ? (info.small ? WRAP : CRADLE) : f === 'Index' && info.fore ? TRIGGER : FIST; b.quaternion.copy(q).multiply(q1.setFromAxisAngle(axis, bend[k - 1])); }
+  }
   // Put both hands on the gun, whose world transform is already set
   grab(right, fwd, up, support = 1) {
     const b = this.b, info = this.gun.userData, g = this.gun; g.updateMatrixWorld(true);
-    const h = v3.set(0, -.045, .03).applyMatrix4(g.matrixWorld).addScaledVector(fwd, -.075).addScaledVector(right, .02).clone();
-    reach(b.RightArm, b.RightForeArm, b.RightHand, h, v1.copy(up).multiplyScalar(-1).addScaledVector(right, .75).clone()); this.wrist('Right', fwd, up, right, -1);
-    let fore = info.fore; if (!this.arms) { const want = v1.set(...(fore || [-.2, -.12, -.02])); this.fore ||= want.clone(); this.fore.lerp(want, this.soon ?? 1); fore = this.fore.toArray(); support = .3 + support * .7; }   // the left hand glides between grips and never lets go in one frame
-    if (fore && support > .02) { const f = v3.set(...fore).applyMatrix4(g.matrixWorld).addScaledVector(fwd, -.075).addScaledVector(up, -.035).addScaledVector(right, -.03); if (support < 1) f.addScaledVector(up, -(1 - support) * .3); reach(b.LeftArm, b.LeftForeArm, b.LeftHand, f.clone(), v1.copy(up).multiplyScalar(-1).addScaledVector(right, -.55).clone()); this.wrist('Left', fwd, up, right, 1); }
+    const out = (x, y, z) => V().set(0, 0, 0).addScaledVector(right, x).addScaledVector(up, y).addScaledVector(fwd, z).normalize(), size = this.root.scale.x, L = .092 * size, point = (l, n, d, off, along) => v3.set(...l).applyMatrix4(g.matrixWorld).addScaledVector(n, -off * size).addScaledVector(d, -along * L).clone();
+    { const knife = !info.fore, d = knife ? out(-.75, -.15, .6) : out(-.12, -.12, 1), n = knife ? out(-.2, .98, 0) : out(-1, 0, -.12), h = point(info.grip || [0, -.045, .03], n, d, .033, .95); reach(b.RightArm, b.RightForeArm, b.RightHand, h, v1.copy(up).multiplyScalar(-1).addScaledVector(right, .75).clone()); this.wrist('Right', d, n); }
+    let fore = info.fore, small = info.small ? 1 : 0; if (!this.arms) { const want = v1.set(...(fore || [-.2, -.12, -.02])), soon = this.soon ?? 1; this.fore ||= want.clone(); this.fore.lerp(want, soon); fore = this.fore.toArray(); small = this.pinch = (this.pinch ?? small) + (small - (this.pinch ?? small)) * soon; support = .3 + support * .7; }   // the left hand glides between grips and never lets go in one frame
+    // Under a long gun the palm faces up and the fingers come round the far side; on a pistol it wraps the other hand
+    if (fore && support > .02) { const m = (x, y) => x + (y - x) * small, d = out(m(.72, .45), m(.22, .1), m(.7, .85)), n = out(m(-.1, 1), m(1, .25), m(-.1, -.4)); n.addScaledVector(d, -n.dot(d)).normalize(); const f = point(fore, n, d, m(.026, .03), m(.72, .85)); if (support < 1) f.addScaledVector(up, -(1 - support) * .3); reach(b.LeftArm, b.LeftForeArm, b.LeftHand, f, v1.copy(up).multiplyScalar(-1).addScaledVector(right, -.55).clone()); this.wrist('Left', d, n); }
   }
-  wrist(s, fwd, up, right, sign) {                       // point the hand along the gun, palm turned in
-    const h = this.b[s + 'Hand'], m = this.b[s + 'HandMiddle1'], i = this.b[s + 'HandIndex1'], p = this.b[s + 'HandPinky1']; if (!m) return; const o = V().setFromMatrixPosition(h.matrixWorld);
-    aimBone(h, V().setFromMatrixPosition(m.matrixWorld).sub(o), V().copy(fwd).addScaledVector(up, s === 'Right' ? -.1 : .15).addScaledVector(right, sign * .28)); const across = V().setFromMatrixPosition(i.matrixWorld).sub(V().setFromMatrixPosition(p.matrixWorld)), want = s === 'Right' ? V().copy(up).addScaledVector(fwd, .2) : V().copy(up).multiplyScalar(.35).addScaledVector(right, 1);
-    const f = V().copy(fwd); across.addScaledVector(f, -across.dot(f)).normalize(); want.addScaledVector(f, -want.dot(f)).normalize(); const a = Math.atan2(V().crossVectors(across, want).dot(f), across.dot(want)); spinBone(h, f, a);
+  wrist(s, d, n) {                                       // knuckles point along d and the palm faces n
+    const h = this.b[s + 'Hand'], pos = k => V().setFromMatrixPosition(this.b[s + 'Hand' + k].matrixWorld); aimBone(h, pos('Middle1').sub(pos('')), d); const across = pos('Index1').sub(pos('Pinky1')), want = s === 'Right' ? V().crossVectors(d, n) : V().crossVectors(n, d);
+    across.addScaledVector(d, -across.dot(d)).normalize(); want.normalize(); spinBone(h, V().copy(d), Math.atan2(V().crossVectors(across, want).dot(d), across.dot(want)));
   }
 
   // What the figure shows follows the rules smoothly: it eases into each turn instead of copying every jump
@@ -126,9 +134,9 @@ export class ViewModel {
     const cy = Math.cos(e.yaw), sy = Math.sin(e.yaw), side = e.vx * cy - e.vz * sy, ahead = -e.vx * sy - e.vz * cy, m = this.mass ||= [0, 0, 0, 0], ease = (i, v, k) => { m[i] += (v - m[i]) * Math.min(1, dt * k); return v - m[i]; }, lim = (v, l) => Math.max(-l, Math.min(l, v)), loose = 1 - a * .85;
     const lagX = lim(ease(0, side, 6) * -.0045, .018) * loose, lagZ = lim(ease(1, ahead, 6) * .006, .024) * loose; ease(2, lim(side / 5.6, 1), 6); ease(3, e.ground ? 0 : lim(-(e.vy || 0) * .006, .035), 7); this.up = (this.up || 0) + ((e.climb ? 1 : 0) - (this.up || 0)) * Math.min(1, dt * 12);
     this.dipT = (this.dipT ?? 9) + dt; const du = this.dipT / .1; this.dip = (this.hard || 0) * du * Math.exp(1 - du);
-    g.position.set(hx * (1 - a) + Math.sin(this.t * .5) * .008 * amp - this.sway[0] * .5 - stab * .12, hy * (1 - a) - info.sight * a + Math.sin(this.t) * .005 * amp + this.sway[1] * .4 - this.draw * .28 - this.re * .07 + Math.sin(this.t * .25) * .0015, hz + a * (info.small ? .04 : -.06) + this.kick * .055 - stab * .22); g.position.x += lagX; g.position.z += lagZ; g.position.y += m[3] * loose - this.dip * .5 * loose - this.up * .3;
+    g.position.set(hx * (1 - a) + Math.sin(this.t * .5) * .008 * amp - this.sway[0] * .5 - stab * .12, hy * (1 - a) - info.sight * a + Math.sin(this.t) * .005 * amp + this.sway[1] * .4 - this.draw * .28 - this.re * .07 + Math.sin(this.t * .25) * .0015, hz + a * (info.aim ? info.aim - hz : info.small ? .04 : -.06) + this.kick * .055 - stab * .22); g.position.x += lagX; g.position.z += lagZ; g.position.y += m[3] * loose - this.dip * .5 * loose - this.up * .3;
     g.rotation.set(this.kick * .06 + this.draw * -.7 + this.re * .38 - this.sway[1] * .8, this.sway[0] * 1.2 + this.sprint * .75 + stab * .4, this.re * -.42 + this.sway[0] * -1.5 + this.sprint * .25 - m[2] * .035 * loose, 'YXZ'); g.rotation.x -= this.dip * .8 * loose + this.up * .5; if (info.mag) { const k = e.reload > 0 ? Math.sin(Math.min(1, (this.span - e.reload) / this.span * 1.35) * Math.PI) : 0; info.mag.position.y = -Math.max(0, k) * .3; }
-    s.root.position.set(0, -1.72, .16); s.root.rotation.y = 0; s.mixer.update(0); s.root.updateMatrixWorld(true); for (const n of ['Spine1', 'Spine2']) spinBone(s.b[n], UP, -.18);
+    s.root.position.set(0, -1.66, -.02); s.root.rotation.y = 0; s.mixer.update(0); s.root.updateMatrixWorld(true); for (const n of ['Spine1', 'Spine2']) spinBone(s.b[n], UP, -.18);
     s.root.updateMatrixWorld(true); const q = g.quaternion, f = V().set(0, 0, -1).applyQuaternion(q), u = V().set(0, 1, 0).applyQuaternion(q), r = V().set(1, 0, 0).applyQuaternion(q);
     // the gun lives in camera space here, so undo the root offset
     const gp = g.position.clone(); g.position.sub(s.root.position); s.grab(r, f, u, 1 - this.re * (.5 + .5 * Math.sin(e.reload * 6))); this.muzzle = gp.addScaledVector(f, -info.muzzle).addScaledVector(u, .06);

@@ -19,7 +19,9 @@ When you change any file, raise every `?v=` number in `index.html` so that brows
 ## Credits
 
 - [three.js](https://threejs.org) and [PeerJS](https://peerjs.com), both MIT licensed.
-- Soldier model and motion: "Vanguard" from Adobe Mixamo, taken from the three.js examples. Its textures are repainted: `surfaces/soldier-0`, `-1` and `-2` are the desert, blue and red gear.
+- Soldier model: "Military_Male_03" from the [Microsoft Rocketbox avatar library](https://github.com/microsoft/Microsoft-Rocketbox), MIT licence (see `LICENSES.md`), simplified and repainted: `surfaces/soldier-0`, `-1` and `-2` are the desert, blue and red gear.
+- Soldier motion: from Adobe Mixamo, taken from the three.js examples.
+- Rifle, SMG, shotgun and sniper shapes: Quaternius, CC0, by way of [shooter-asset-library](https://github.com/Touhid-HZ/shooter-asset-library). Their surfaces, markings and wear are our own.
 - Pistol: "Service Pistol" from [Poly Haven](https://polyhaven.com/models), CC0, simplified.
 - Skies: kloofendal_48d_partly_cloudy_puresky, sunflowers_puresky and evening_road_01_puresky from [Poly Haven](https://polyhaven.com/hdris), CC0.
 - Surface photos: [Poly Haven](https://polyhaven.com/textures), CC0. Used: rough_plaster_broken, medieval_blocks_05, gravelly_sand, sandstone_blocks_04, sandstone_blocks_05, cobblestone_floor_08, concrete_floor_02, concrete_wall_008, brown_planks_03, hessian_230, rusty_metal_02, container_side, cliff_side, blue_metal_plate, scuffed_cement, walnut_veneer.

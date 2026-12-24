@@ -384,7 +384,7 @@ const invited = cleanCode(location.hash);
 window.dustline = { look: turn, get room() { return room; }, get state() { return state; }, hold: false, tick, start, get sim() { return sim; }, get me() { return me; }, input: () => input, aim: (y, p) => { yaw = y; pitch = p; }, view: v => { third = v; }, cam, renderer, opt, keys, scene, bodies: () => bodies, arms: () => arms, bodies: () => bodies, props: () => props, free: (x, y, z, ry, rx, f = 62) => { cam.position.set(x, y, z); cam.rotation.set(rx, ry, 0, 'YXZ'); setFov(f); cam.updateMatrixWorld(); renderer.clear(); renderer.render(scene, cam); } };
 (async () => {
   try {
-    await new Promise(r => setTimeout(r, 30)); M.loadMap(opt.map); scenery(); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); resize(); $('play').textContent = 'Loading soldiers'; await Promise.all([loadSoldier(), surfacesReady()]); for (const id of Object.keys(GUNS)) makeGun(id);
+    await new Promise(r => setTimeout(r, 30)); M.loadMap(opt.map); scenery(); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); resize(); $('play').textContent = 'Loading soldiers'; await Promise.all([loadSoldier(opt.sharp), surfacesReady()]); for (const id of Object.keys(GUNS)) makeGun(id);
     showSquad(true); state = 'menu'; record(); menuMap(); $('play').disabled = $('friends').disabled = false; $('play').textContent = 'Play'; if (invited.length === 6) { lobby(); $('joinCode').value = invited; say('You were invited. Type a name, then press Join.'); } requestAnimationFrame(loop);
   } catch (err) { console.error(err); $('play').textContent = 'Could not load'; $('record').textContent = 'The game could not start. Check your connection, then reload the page.'; }
 })();

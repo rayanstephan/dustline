@@ -29,13 +29,29 @@ const LENS = new THREE.MeshStandardMaterial({ color: 0x6fa0b8, roughness: .05, m
 // Merge a model's parts into one mesh per material, so a match with many players stays cheap to draw
 function bake(g, keep, gold) {
   g.updateMatrixWorld(true); const by = new Map(), out = new THREE.Group(); out.userData = g.userData;
-  for (const m of [...g.children]) { if (m === keep) continue; m.traverse(o => { if (!o.isMesh) return; const q = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld); q.clearGroups(); for (const k of Object.keys(q.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) q.deleteAttribute(k); if (!q.attributes.color) q.setAttribute('color', new THREE.BufferAttribute(new Float32Array(q.attributes.position.count * 3).fill(1), 3)); const k = o.material, u = gold && (o.geometry.type === 'ExtrudeGeometry' || ![RED, BLACK, DARK, GLASS, LENS].includes(k)) ? GOLD : k; if (!by.has(u)) by.set(u, []); by.get(u).push(q); }); }
+  for (const m of [...g.children]) { if (m === keep) continue; m.traverse(o => { if (!o.isMesh) return; const q = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld); q.clearGroups(); for (const k of Object.keys(q.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) q.deleteAttribute(k); if (!q.attributes.color) q.setAttribute('color', new THREE.BufferAttribute(new Float32Array(q.attributes.position.count * 3).fill(1), 3)); const k = o.material, u = gold && k.userData.gold ? k.userData.gold : gold && (o.geometry.type === 'ExtrudeGeometry' || ![RED, BLACK, DARK, GLASS, LENS].includes(k)) ? GOLD : k; if (!by.has(u)) by.set(u, []); by.get(u).push(q); }); }
   for (const [m, l] of by) { const o = new THREE.Mesh(mergeGeometries(l), m); o.castShadow = true; out.add(o); } if (keep) { keep.name = 'mag'; out.add(keep); } return out;
 }
 const GOLD = part(0xffc648, .36, 1), stock = {};
 // The pistol is a scanned real one. Until it has loaded, or if it cannot, the built one below stands in.
 let scan = null;
-export async function loadGuns() {
+// The long guns are modelled with their wear, markings and rounded edges baked into pictures. The built ones below stand in for them too.
+const real = {}, REAL = {
+  rifle: { muzzle: -.57, fore: [0, .029, -.27], sight: .121 }, smg: { muzzle: -.43, fore: [0, .024, -.25], sight: .134 },
+  shotgun: { muzzle: -.692, aim: -.27, grip: [.004, -.018, .05], fore: [0, .005, -.31], sight: .096 }, sniper: { muzzle: -.81, grip: [0, -.022, .03], fore: [0, .02, -.3], sight: .105 },
+};
+async function loadReal(sharp) {
+  try {
+    const flat = (name, srgb) => new THREE.TextureLoader().loadAsync(`surfaces/${name}.webp`).then(t => { t.flipY = false; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; });
+    const ids = Object.keys(REAL), [model, ...pics] = await Promise.all([new GLTFLoader().loadAsync('guns.glb'), ...ids.map(id => Promise.all([flat(`${id}-${sharp ? 2048 : 1024}`, true), flat(id + '-n'), flat(id + '-r')]))]);
+    ids.forEach((id, i) => {
+      const [map, normalMap, orm] = pics[i], look = { normalMap, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1 }, mat = new THREE.MeshStandardMaterial({ map, ...look }); mat.userData.gold = new THREE.MeshStandardMaterial({ ...look, metalnessMap: null, color: 0xe8a93a, roughness: .75 });
+      real[id] = ['', '-mag'].map(part => { const m = model.scene.getObjectByName(id + part); if (m) m.material = mat; return m; }); delete stock[id + false]; delete stock[id + true];
+    });
+  } catch (e) { console.warn('Gun models did not load', e); }
+}
+export const loadGuns = sharp => Promise.all([loadPistol(), loadReal(sharp)]);
+async function loadPistol() {
   try {
     const [m, map, normalMap, arm] = await Promise.all([new GLTFLoader().loadAsync('pistol.glb'), ...[['pistol', 1], ['pistol-n'], ['pistol-r']].map(([n, srgb]) => new THREE.TextureLoader().loadAsync(`surfaces/${n}.webp`).then(t => { t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; }))]);
     const mat = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: arm, metalnessMap: arm, metalness: 1, color: 0xb8b8b8 }); m.scene.traverse(o => { if (o.isMesh) o.material = mat; }); m.scene.rotation.y = Math.PI / 2; m.scene.position.set(0, -.01, .02); m.scene.updateMatrixWorld(true);
@@ -46,6 +62,10 @@ export function makeGun(id, gold = false) { const p = stock[id + gold] ||= bake(
   c.userData = { ...kept, mag: c.getObjectByName('mag') || null }; return c; }
 function modelGun(id) {
   const g = new THREE.Group(), info = { muzzle: -.5, fore: [0, .02, -.3], sight: .1, mag: null, hold: [.115, -.15, -.42] };
+  if (real[id]) {
+    const [body, mag] = real[id]; g.add(body.clone()); if (mag) g.add(info.mag = mag.clone()); if (id === 'rifle') dot(g, -.085, .093); if (id === 'smg') dot(g, -.12, .106);
+    g.userData = Object.assign(info, { hold: [.1, -.148, -.27], aim: -.17 }, REAL[id]); return g;
+  }
   if (id === 'rifle') {
     side(g, BLACK, [[.1, .05], [.1, .083], [-.17, .083], [-.17, .046], [-.02, .046]], .042); side(g, BLACK, [[.1, .046], [.1, .03], [.05, .012], [-.055, .012], [-.062, -.012], [-.145, -.012], [-.15, .046]], .038);
     cube(g, DARK, .002, .02, .062, .021, .066, -.045); cube(g, BRIGHT, .002, .013, .05, .0215, .067, -.05); side(g, BLACK, [[.02, .056], [.02, .078], [.006, .074], [.006, .058]], .01, .024, .002); rod(g, BLACK, .008, .05, .02, .062, .026); cube(g, BLACK, .034, .008, .016, 0, .084, .104);
@@ -76,13 +96,13 @@ function modelGun(id) {
   }
   if (id === 'pistol' && scan) {
     const c = scan.clone(); g.add(c); c.traverse(o => { if (o.isMesh && (o.name === 'mag' || o.parent.name === 'mag')) info.mag = o; }); const m = info.mag; g.updateMatrixWorld(true); const q = m.geometry.clone().applyMatrix4(m.matrixWorld); m.removeFromParent(); info.mag = new THREE.Mesh(q, m.material); g.add(info.mag);
-    info.muzzle = -.16; info.fore = [-.022, -.03, .02]; info.sight = .073; info.hold = [.07, -.1, -.46]; info.small = true;
+    info.muzzle = -.16; info.fore = [-.04, -.05, .005]; info.sight = .073; info.hold = [.07, -.1, -.46]; info.small = true;
   } else if (id === 'pistol') {
     side(g, STEEL, [[.045, .03], [.05, .064], [-.15, .064], [-.155, .032]], .027); side(g, BLACK, [[.045, .032], [-.145, .032], [-.14, .018], [-.02, .008], [.01, .005], [.035, -.1], [.085, -.095], [.05, .012]], .025); guard(g); rod(g, BLACK, .007, -.15, -.158, .048); cube(g, BLACK, .004, .008, .006, 0, .068, -.145); for (const x of [-.007, .007]) cube(g, BLACK, .004, .008, .006, x, .068, .04); for (let z = .035; z > .005; z -= .007) cube(g, BLACK, .0285, .026, .002, 0, .048, z);
-    info.mag = side(g, STEEL, [[.036, -.095], [.082, -.09], [.084, -.104], [.038, -.108]], .024); info.muzzle = -.16; info.fore = [-.022, -.03, .02]; info.sight = .073; info.hold = [.07, -.1, -.46]; info.small = true;
+    info.mag = side(g, STEEL, [[.036, -.095], [.082, -.09], [.084, -.104], [.038, -.108]], .024); info.muzzle = -.16; info.fore = [-.04, -.05, .005]; info.sight = .073; info.hold = [.07, -.1, -.46]; info.small = true;
   }
   if (id === 'knife') {
-    side(g, BLACK, [[.062, -.018], [.066, .012], [.03, .016], [0, .013], [-.05, .015], [-.05, -.013], [-.02, -.01], [.02, -.016]], .024, 0, .008); for (let z = -.036; z < .045; z += .012) cube(g, DARK, .0246, .02, .003, 0, .001, z); cube(g, STEEL, .02, .044, .007, 0, 0, -.054); side(g, STEEL, [[-.058, .015], [-.19, .015], [-.215, .008], [-.24, -.004], [-.21, -.004], [-.058, -.004]], .005, 0, .0015); side(g, BRIGHT, [[-.07, -.002], [-.21, -.002], [-.236, -.004], [-.205, -.014], [-.07, -.014]], .003, 0, .0012); cube(g, DARK, .0054, .003, .09, 0, .009, -.12); info.muzzle = -.2; info.fore = null; info.hold = [.16, -.14, -.38]; info.small = true;
+    side(g, BLACK, [[.062, -.018], [.066, .012], [.03, .016], [0, .013], [-.05, .015], [-.05, -.013], [-.02, -.01], [.02, -.016]], .024, 0, .008); for (let z = -.036; z < .045; z += .012) cube(g, DARK, .0246, .02, .003, 0, .001, z); cube(g, STEEL, .02, .044, .007, 0, 0, -.054); side(g, STEEL, [[-.058, .015], [-.19, .015], [-.215, .008], [-.24, -.004], [-.21, -.004], [-.058, -.004]], .005, 0, .0015); side(g, BRIGHT, [[-.07, -.002], [-.21, -.002], [-.236, -.004], [-.205, -.014], [-.07, -.014]], .003, 0, .0012); cube(g, DARK, .0054, .003, .09, 0, .009, -.12); info.muzzle = -.2; info.fore = null; info.grip = [0, 0, 0]; info.hold = [.16, -.14, -.38]; info.small = true;
   }
   g.userData = info; return g;
 }
