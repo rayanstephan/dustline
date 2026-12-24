@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dustline</title>
+<meta name="claude:search" content="A realistic first and third person team shooter set in a sunny desert town, in the style of Counter-Strike. Players fight computer-controlled soldiers in bomb defusal, team deathmatch, gun game and co-op waves, and pick up weapons around the map. Works with keyboard and mouse or touch controls.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;800&family=Barlow:wght@500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="view" aria-label="Game view"></canvas>
+
+<div id="hud" hidden>
+  <div id="tags"></div>
+  <div id="scope" hidden></div><div id="pain"></div><div id="from"><i></i></div>
+  <div id="cross"><i></i><i></i><i></i><i></i></div><div id="hit"><i></i><i></i></div>
+  <div id="top"><div class="us"><span id="pipsUs"></span><b id="scoreUs">0</b></div><b id="clock">0:00</b><div class="them"><b id="scoreThem">0</b><span id="pipsThem"></span></div></div>
+  <div id="goal"></div>
+  <canvas id="radar" width="252" height="192" aria-label="Map"></canvas>
+  <div id="feed" aria-live="polite"></div>
+  <div id="banner" hidden><strong></strong><span></span></div>
+  <div id="prompt" hidden></div>
+  <div id="work" hidden><span></span><div><i></i></div></div>
+  <div id="vitals"><div><b id="hpn">100</b><span class="bar"><i id="hp"></i></span></div><div id="arm"><b id="arn">0</b><span class="bar"><i id="ar"></i></span></div></div>
+  <div id="ammo"><span id="gun"></span><div><b id="mag">12</b><small id="spare"></small></div><span id="slots"></span></div>
+  <div id="touch" hidden>
+    <div id="stick"><i></i></div>
+    <button id="tFire" aria-label="Fire">Fire</button><button id="tAim">Aim</button><button id="tJump">Jump</button><button id="tDuck">Crouch</button><button id="tRun">Sprint</button>
+    <button id="tLoad">Reload</button><button id="tSwap">Swap</button><button id="tNade">Grenade</button><button id="tUse">Use</button><button id="tView">View</button><button id="tPause">Menu</button>
+  </div>
+</div>
+
+<main id="menu">
+  <h1>Dustline</h1>
+  <div id="modes" role="radiogroup" aria-label="Mode"></div>
+  <div class="row"><span>Fights</span><div id="styles" class="seg" role="radiogroup" aria-label="Fight style"></div></div>
+  <div class="row"><span>Enemies</span><div id="levels" class="seg" role="radiogroup" aria-label="Enemy skill"></div></div>
+  <div class="row"><span>View</span><div id="views" class="seg" role="radiogroup" aria-label="View"></div></div>
+  <p id="note"></p>
+  <div class="acts"><button id="play" class="go" disabled>Loading town</button><button id="friends" disabled>Play with friends</button></div>
+  <p id="record"></p>
+</main>
+
+<section id="lobby" class="sheet" hidden>
+  <h2>Play with friends</h2>
+  <div id="door">
+    <label for="nick">Your nickname</label><input id="nick" type="text" maxlength="14" autocomplete="off" spellcheck="false">
+    <div class="cols"><div><p>Start a room and share its code.</p><button id="create" class="go">Create room</button></div>
+    <div><label for="joinCode">Room code</label><input id="joinCode" type="text" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false"><button id="join">Join</button></div></div>
+  </div>
+  <div id="inside" hidden>
+    <div class="codeRow"><b id="code"></b><button id="copy">Copy invite link</button></div>
+    <div class="cols"><div><ul id="crew"></ul><div id="sideRow"><span>Your team</span><div class="seg" role="radiogroup" aria-label="Your team"><button id="side0" role="radio">Orange</button><button id="side1" role="radio">Blue</button></div></div></div>
+    <div><label for="rMode">Mode</label><select id="rMode"></select><label for="rStyle">Fights</label><select id="rStyle"></select><label for="rLevel">Bots</label><select id="rLevel"></select></div></div>
+    <button id="begin" class="go">Start match</button>
+  </div>
+  <p id="roomNote" aria-live="polite"></p><button id="leave" class="plain">Main menu</button>
+</section>
+
+<section id="pause" class="sheet" hidden>
+  <h2>Paused</h2>
+  <div class="cols">
+    <div>
+      <label for="sens">Look speed</label><input id="sens" type="range" min="0.2" max="3" step="0.1">
+      <label for="vol">Sound</label><input id="vol" type="range" min="0" max="1" step="0.05">
+      <label class="tick"><input id="help" type="checkbox"> Aim help</label>
+      <label class="tick"><input id="sharp" type="checkbox"> High detail</label>
+    </div>
+    <dl id="keys"></dl>
+  </div>
+  <button id="resume" class="go">Resume</button><button id="quit" class="plain">Leave match</button>
+</section>
+
+<section id="board" class="sheet" hidden>
+  <h2 id="boardTitle">Scores</h2><p id="boardText"></p>
+  <div class="scroll"><table><thead><tr><th>Player</th><th>Kills</th><th>Deaths</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <p id="waiting" hidden>Waiting for the host to go back to the room.</p><div id="after" hidden><button id="again" class="go">Play again</button><button id="home" class="plain">Main menu</button></div>
+</section>
+<script type="module" src="main.js"></script>
+</body>
+</html>
