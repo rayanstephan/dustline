@@ -13,8 +13,8 @@ freshen();document.addEventListener('visibilitychange',()=>{if(!document.hidden)
 <meta name="viewport" content="viewport-fit=cover,width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;800&family=Barlow:wght@500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=14">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./map.js":"./map.js?v=14","./maps.js":"./maps.js?v=14","./sim.js":"./sim.js?v=14","./town.js":"./town.js?v=14","./grips.js":"./grips.js?v=14","./guns.js":"./guns.js?v=14","./soldier.js":"./soldier.js?v=14","./fx.js":"./fx.js?v=14","./physics.js":"./physics.js?v=14","./net.js":"./net.js?v=14"}}</script>
+<link rel="stylesheet" href="style.css?v=15">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./map.js":"./map.js?v=15","./maps.js":"./maps.js?v=15","./sim.js":"./sim.js?v=15","./town.js":"./town.js?v=15","./grips.js":"./grips.js?v=15","./guns.js":"./guns.js?v=15","./soldier.js":"./soldier.js?v=15","./fx.js":"./fx.js?v=15","./physics.js":"./physics.js?v=15","./net.js":"./net.js?v=15"}}</script>
 </head>
 <body>
 <canvas id="view" aria-label="Game view"></canvas>
@@ -81,14 +81,15 @@ freshen();document.addEventListener('visibilitychange',()=>{if(!document.hidden)
 <section id="pause" class="sheet" hidden>
   <h2 id="pauseTitle">Paused</h2>
   <div class="row"><span>View</span><div id="views" class="seg" role="radiogroup" aria-label="View"></div></div>
+  <div class="row"><span>Aim lock</span><div id="locks" class="seg" role="radiogroup" aria-label="Aim lock"></div></div>
   <div class="cols">
     <div>
-      <label for="sens">Look speed</label><input id="sens" type="range" min="0.2" max="3" step="0.1">
-      <label for="aimSens">Look speed while aiming</label><input id="aimSens" type="range" min="0.2" max="2.5" step="0.1">
-      <label for="vol">Sound</label><input id="vol" type="range" min="0" max="1" step="0.05">
+      <label for="sens">Sensitivity, left and right <output></output></label><input id="sens" type="range" min="0.2" max="4" step="0.1">
+      <label for="sensY">Sensitivity, up and down <output></output></label><input id="sensY" type="range" min="0.2" max="4" step="0.1">
+      <label for="aimSens">Sensitivity while aiming <output></output></label><input id="aimSens" type="range" min="0.2" max="2.5" step="0.1">
+      <label for="vol">Sound <output></output></label><input id="vol" type="range" min="0" max="1" step="0.05">
     </div>
     <div id="ticks">
-      <label class="tick"><input id="help" type="checkbox"> Aim help</label>
       <label class="tick"><input id="auto" type="checkbox"> Auto fire when aiming at an enemy</label>
       <label class="tick" id="padRow"><input id="pad" type="checkbox"> Right thumb stick (off: swipe)</label>
       <label class="tick"><input id="flip" type="checkbox"> Invert looking up and down</label>
@@ -106,6 +107,6 @@ freshen();document.addEventListener('visibilitychange',()=>{if(!document.hidden)
   <div class="scroll"><table><thead><tr><th>Player</th><th>Kills</th><th>Deaths</th><th>Points</th></tr></thead><tbody id="rows"></tbody></table></div>
   <p id="waiting" hidden>Waiting for the host to go back to the room.</p><div id="after" hidden><button id="again" class="go">Play again</button><button id="home" class="plain">Main menu</button></div>
 </section>
-<script type="module" src="main.js?v=14"></script>
+<script type="module" src="main.js?v=15"></script>
 </body>
 </html>

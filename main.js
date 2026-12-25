@@ -12,7 +12,7 @@ import { Room, SPLIT, cleanCode } from './net.js';
 
 const $ = id => document.getElementById(id), TOUCH = matchMedia('(pointer:coarse)').matches, V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const saved = (() => { try { return JSON.parse(localStorage.getItem('dustline') || '{}'); } catch { return {}; } })();
-const opt = { mode: 'bomb', style: 'tactical', level: 0, map: 'town', size: 5, twist: 'none', view: 'first', sens: 1, aimSens: 1, vol: .7, help: TOUCH, auto: TOUCH, pad: true, flip: false, spots: {}, sharp: !TOUCH, name: '', side: 0, played: 0, won: 0, kills: 0, best: 0, ...saved };
+const opt = { mode: 'bomb', style: 'tactical', level: 0, map: 'town', size: 5, twist: 'none', view: 'first', sens: 1, sensY: 1, aimSens: 1, lock: TOUCH ? 'strong' : 'off', vol: .7, auto: TOUCH, pad: true, flip: false, spots: {}, sharp: !TOUCH, name: '', side: 0, played: 0, won: 0, kills: 0, best: 0, ...saved };
 for (const [k, list, d] of [['mode', MODES, 'bomb'], ['style', STYLES, 'tactical'], ['map', MAPS, 'town'], ['twist', TWISTS, 'none']]) if (!list[opt[k]]) opt[k] = d; if (opt.size !== 8) opt.size = 5;
 const rules = () => ({ mode: opt.mode, level: opt.level, style: opt.style, map: opt.map, size: opt.size, twist: opt.twist });
 const save = () => { try { localStorage.setItem('dustline', JSON.stringify(opt)); } catch {} };
@@ -53,20 +53,28 @@ const screen = k => { $('homeView').hidden = k !== 'home'; $('setupView').hidden
 function selects(prefix, after) { for (const [key, list] of Object.entries(LISTS)) { const el = $(prefix + key); if (!el) continue; el.replaceChildren(...list.map(([v, n]) => { const o = document.createElement('option'); o.value = v; o.textContent = n; return o; })); el.value = opt[key]; el.onchange = () => { opt[key] = typeof opt[key] === 'number' ? +el.value : el.value; save(); after(); }; } }
 const modeButtons = () => { choices('modes', LISTS.mode, 'mode', note); $('modes').hidden = SHOWN.length < 2; choices('maps', LISTS.map, 'map', menuMap); };
 modeButtons(); selects('m-', menuMap); choices('views', [['first', 'First person'], ['third', 'Third person']], 'view', () => { third = opt.view === 'third'; }); note();
-const KEYS = [['W A S D', 'Move'], ['Mouse', 'Look, fire, right button to aim'], ['Shift', 'Walk quietly, or sprint in Fast'], ['C', 'Crouch or slide'], ['Space', 'Jump'], ['1 2 3 4', 'Guns, pistol, knife (or wheel)'], ['R', 'Reload'], ['E', 'Swap weapon, plant, defuse'], ['G', 'Grenade'], ['V', 'First or third person'], ['X', 'Mark a spot, bots go there'], ['Tab', 'Scores']];
+const KEYS = [['W A S D', 'Move'], ['Mouse', 'Look, fire, right button to aim'], ['Shift', 'Sprint'], ['C', 'Crouch or slide'], ['Space', 'Jump'], ['1 2 3 4', 'Guns, pistol, knife (or wheel)'], ['R', 'Reload'], ['E', 'Swap weapon, plant, defuse'], ['G', 'Grenade'], ['V', 'First or third person'], ['X', 'Mark a spot, bots go there'], ['Tab', 'Scores']];
 for (const [k, d] of KEYS) { const a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = k; b.textContent = d; $('keys').append(a, b); } if (TOUCH) $('keys').hidden = true;
 const record = () => { $('record').textContent = opt.played ? `Your record: ${opt.won} wins in ${opt.played} matches, ${opt.kills} kills, best match ${opt.best}.` : ''; };
-for (const k of ['sens', 'aimSens', 'vol']) { $(k).value = opt[k]; $(k).oninput = () => { opt[k] = +$(k).value; Sound.vol = opt.vol; save(); }; } for (const k of ['help', 'auto', 'pad', 'flip', 'sharp']) { $(k).checked = opt[k]; $(k).onchange = () => { opt[k] = $(k).checked; detail = 1; save(); resize(); document.body.classList.toggle('pad', opt.pad); placeControls(); }; } document.body.classList.toggle('pad', opt.pad); $('padRow').hidden = $('arrange').hidden = !TOUCH; Sound.vol = opt.vol;
+for (const k of ['sens', 'sensY', 'aimSens', 'vol']) { const tell = () => { $(k).labels[0].querySelector('output').textContent = Math.round(opt[k] * 100) + '%'; }; $(k).value = opt[k]; tell(); $(k).oninput = () => { opt[k] = +$(k).value; Sound.vol = opt.vol; tell(); save(); }; } choices('locks', [['off', 'Off'], ['light', 'Light'], ['strong', 'Strong']], 'lock', () => {}); for (const k of ['auto', 'pad', 'flip', 'sharp']) { $(k).checked = opt[k]; $(k).onchange = () => { opt[k] = $(k).checked; detail = 1; save(); resize(); document.body.classList.toggle('pad', opt.pad); placeControls(); }; } document.body.classList.toggle('pad', opt.pad); $('padRow').hidden = $('arrange').hidden = !TOUCH; Sound.vol = opt.vol;
 
 function lock() { if (TOUCH) return; try { const p = $('view').requestPointerLock?.(); p?.catch?.(() => {}); } catch {} }
 function start() { play(new Sim(rules()), 0); }
 const skin = e => sim.ffa ? (e === me ? 0 : 1) : e.hunter ? 2 : e.side;
 function play(game, id) {
-  arranged(false); placeControls();  Sound.start(); showSquad(false); baked = false; cam.clearViewOffset(); clearView(); scenery(); sim = game; me = sim.ents[id]; mode = sim.mode; style = sim.set.style; pings = []; input = me.input; yaw = me.yaw; pitch = 0; third = opt.view === 'third'; state = 'play'; watch = null;
+  arranged(false); placeControls();  Sound.start(); showSquad(false); baked = false; cam.clearViewOffset(); clearView(); scenery(); held1.e = null; trail.at = null; queue[0] = queue[1] = 0; sim = game; me = sim.ents[id]; mode = sim.mode; style = sim.set.style; pings = []; input = me.input; yaw = me.yaw; pitch = 0; third = opt.view === 'third'; state = 'play'; watch = null;
   bodies = sim.ents.map(e => { const s = new Soldier(skin(e)); s.act.Idle.time = s.act.Run.time = Math.random(); scene.add(s.root); return s; }); arms = new ViewModel(skin(me)); arms.scene.environment = scene.environment; props?.clear(); props ||= new Props(scene);
   if (!opt.sharp) { sunRay.value.subVectors(town.sun.position, town.sun.target.position).normalize(); for (const s of bodies) s.castFlat(sunRay); }
   if (!opt.sharp) blobs = sim.ents.map(() => { const m = new THREE.Mesh(new THREE.CircleGeometry(.34, 18), new THREE.MeshBasicMaterial({ color: 0x3c220e, transparent: true, opacity: .3, depthWrite: false })); m.rotation.x = -Math.PI / 2; scene.add(m); return m; });
-  bomb.visible = false; $('feed').replaceChildren(); $('banner').hidden = true; for (const p of ['menu', 'pause', 'board', 'lobby']) $(p).hidden = true; $('hud').hidden = false; $('touch').hidden = !TOUCH; $('ammo').hidden = TOUCH; dropStick(); dropLook(); if (TOUCH) wide(); lock(); handle();
+  bomb.visible = false; $('feed').replaceChildren(); $('banner').hidden = true; for (const p of ['menu', 'pause', 'board', 'lobby']) $(p).hidden = true; $('hud').hidden = false; $('touch').hidden = !TOUCH; $('ammo').hidden = TOUCH; dropStick(); dropLook(); if (TOUCH) wide(); lock(); handle(); warm();
+}
+// Draw one of everything out of sight before the match, so nothing has to be prepared the first time it appears
+let warmed = null;
+function warm() {
+  if (warmed === town || !renderer) return; warmed = town; const was = [], extra = [], show = o => { was.push([o, o.visible, o.frustumCulled, o.count]); o.visible = true; o.frustumCulled = false; if (o.isInstancedMesh && !o.count) o.count = 1; };
+  for (const [home, far] of [[scene, -60], [arms.scene, -60]]) { for (const id of Object.keys(GUNS)) { const g = makeGun(id); g.position.set(0, far, 0); home.add(g); extra.push([home, g]); } } const n = makeNade(); n.position.y = -60; scene.add(n); extra.push([scene, n]);
+  scene.traverse(show); arms.scene.traverse(show); renderer.shadowMap.autoUpdate = opt.sharp; renderer.setViewport(0, 0, 8, 8); cam.updateMatrixWorld(); renderer.render(scene, cam); held.hOn.value = 1; renderer.render(arms.scene, gunCam); held.hOn.value = 0; renderer.setViewport(0, 0, innerWidth, innerHeight); renderer.clear();
+  for (const [o, v, c, k] of was) { o.visible = v; o.frustumCulled = c; if (o.isInstancedMesh) o.count = k; } for (const [h, g] of extra) h.remove(g);
 }
 let props = null;
 function clearView() { props?.clear(); for (const s of bodies) { scene.remove(s.root); s.mixer.stopAllAction(); } for (const m of blobs) scene.remove(m); for (const m of [...lootView.values(), ...nadeView.values()]) scene.remove(m); bodies = []; blobs = []; lootView.clear(); nadeView.clear(); fx.clear(); bomb.visible = wall.visible = zoneMark.visible = false; Sound.wind(0); $('mark').hidden = $('sky').hidden = true; }
@@ -101,7 +109,9 @@ function mark() {                                              // point at a spo
 }
 const flip = () => { third = !third; opt.view = third ? 'third' : 'first'; save(); for (const c of $('views').children) c.setAttribute('aria-checked', c.id === `views-${opt.view}`); };
 const cycle = d => { let s = me.slot; for (let k = 0; k < 4; k++) { s = (s + d + 4) % 4; if (me.guns[s]) break; } input.slot = s; };
-const turn = (dx, dy, rate = .0021) => { const k = rate * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74; if (opt.flip) dy = -dy; yaw -= dx * k; pitch = Math.max(-1.4, Math.min(1.4, pitch - dy * k)); look[0] += dx * k; look[1] += dy * k; };
+// A thumb's movement reaches the page in uneven bursts, so on touch screens it is let out evenly over the next few frames
+const queue = [0, 0], swing = (x, y) => { yaw -= x; pitch = Math.max(-1.4, Math.min(1.4, pitch - y)); look[0] += x; look[1] += y; };
+const turn = (dx, dy, rate = .0021) => { const k = rate * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74; if (opt.flip) dy = -dy; dy *= opt.sensY / opt.sens; if (TOUCH) { queue[0] += dx * k; queue[1] += dy * k; } else swing(dx * k, dy * k); };
 addEventListener('mousemove', e => { if (state === 'play' && !TOUCH && Math.abs(e.movementX) < 400) turn(e.movementX, e.movementY); });
 $('view').addEventListener('mousedown', e => { if (state !== 'play' || TOUCH) return; if (!document.pointerLockElement) lock(); if (e.button === 0) keys.add('fire'); if (e.button === 2) keys.add('aim'); });
 addEventListener('mouseup', e => { if (e.button === 0) keys.delete('fire'); if (e.button === 2) keys.delete('aim'); }); addEventListener('contextmenu', e => e.preventDefault());
@@ -115,7 +125,7 @@ const dropLook = () => { looker.id = null; looker.x = looker.y = looker.sx = loo
 // Holding the look stick to one side keeps turning, faster the further it is pushed; near an enemy it slows down
 function lookStick(dt) {
   const q = Math.min(1, dt * 28); looker.sx = (looker.sx || 0) + (looker.x - (looker.sx || 0)) * q; looker.sy = (looker.sy || 0) + (looker.y - (looker.sy || 0)) * q; const lx = looker.sx, ly = looker.sy, l = Math.hypot(lx, ly); if (l < .2) { looker.full = 0; return; } const s = Math.min(1, (l - .2) / .75) ** 1.5; looker.full = l > .9 ? Math.min(1, looker.full + dt * 2) : 0;
-  const k = s * (1 + looker.full * .5) * (onFoe ? .55 : 1) * opt.sens * (input.ads ? opt.aimSens : 1) * fov / 74 * dt; const down = opt.flip ? -ly : ly; yaw -= lx / l * k * 3; pitch = Math.max(-1.4, Math.min(1.4, pitch - down / l * k * 1.7)); look[0] += lx / l * k * 2; look[1] += down / l * k; swiped = performance.now();
+  const k = s * (1 + looker.full * .5) * (onFoe ? .5 : 1) * (input.ads ? opt.aimSens : 1) * fov / 74 * dt; const down = opt.flip ? -ly : ly; yaw -= lx / l * k * 3 * opt.sens; pitch = Math.max(-1.4, Math.min(1.4, pitch - down / l * k * 1.7 * opt.sensY)); look[0] += lx / l * k * 2 * opt.sens; look[1] += down / l * k * opt.sensY; swiped = performance.now();
 }
 const stick = { id: null, x: 0, y: 0, cx: 0, cy: 0, lock: false }, tch = { fireL: false, fireR: false, use: false, jump: false, aim: false, duck: false }, drags = new Map(), REACH = 52;
 const dropStick = () => { stick.id = null; stick.x = stick.y = 0; stick.lock = false; $('stick').style.transform = $('stick').firstElementChild.style.transform = ''; $('stick').className = ''; $('runLock').hidden = true; };
@@ -195,23 +205,41 @@ function autoFire(dt) {
   const wall = M.trace(me.x, ey, me.z, dx, dy, dz, far), max = wall ? wall.d : far, hit = sim.ents.some(e => e.alive && sim.foe(me, e) && sim.hitBody(e, me.x, ey, me.z, dx, dy, dz, max, g.reach ? .3 : .08));
   sight = hit ? sight + dt : 0; if (sight > .1) input.fire = g.semi && w.ammo ? !me.held && me.cool <= 0 : true;
 }
-const lean = [0, 0]; let boom = 9;
+const lean = [0, 0]; let boom = 9, rush = 0; const trail = { at: null, v: null };
+// Aim lock. An enemy near the crosshair is picked up, the view glides onto them and then moves along with them.
+// It only works while the player is doing something, and pushing the look stick away from the enemy lets go at once.
+const LOCK = { off: null, light: { cone: .11, keep: .16, pull: 4, follow: .5, bend: .4 }, strong: { cone: .21, keep: .32, pull: 9, follow: .95, bend: 1 } };
+const held1 = { e: null, yaw: 0, pitch: 0, grip: 0, vy: 0, vp: 0, lost: 0, near: 9 };
+const round = a => Math.atan2(Math.sin(a), Math.cos(a));
+function aimLock(dt) {
+  const L = LOCK[opt.lock], q = held1, from = third ? cam.position : { x: me.x, y: me.y + eyeHeight(me), z: me.z }, zoom = Math.max(.35, fov / 74); onFoe = 0; q.near = 9; if (!L || !me.alive) { q.e = null; return; }
+  const gun = GUNS[me.guns[me.slot].id], reach = gun.reach ? 5 : 55, at = e => { const dx = e.x - from.x, dz = e.z - from.z, d = Math.hypot(dx, dz), y = Math.atan2(-dx, -dz), p = Math.atan2(e.y + eyeHeight(e) - .38 - from.y, d); return { d, y, p, off: Math.hypot(round(y - yaw), p - pitch) }; }, seen = e => M.canSee(me.x, me.y + eyeHeight(me), me.z, e.x, e.y + eyeHeight(e) - .3, e.z);
+  if (q.e && (!q.e.alive || !sim.foe(me, q.e))) q.e = null;
+  if (q.e) { const t = at(q.e); q.lost = seen(q.e) ? 0 : q.lost + dt; if (t.off > L.keep * zoom + .3 / t.d || t.d > reach + 5 || q.lost > .25) q.e = null; }
+  if (!q.e) { let best = 9; for (const e of sim.ents) if (e.alive && sim.foe(me, e)) { const t = at(e); if (t.d < reach && t.off < L.cone * zoom + .3 / t.d && t.off < best && seen(e)) { best = t.off; q.e = e; } } if (!q.e) return; const t = at(q.e); Object.assign(q, { yaw: t.y, pitch: t.p, grip: 0, vy: 0, vp: 0, lost: 0 }); }
+  const t = at(q.e), a = round(t.y - yaw), b = t.p - pitch, busy = looker.id !== null || stick.id !== null || stick.lock || drags.size || input.fire || input.ads || input.mx || input.mz || performance.now() - swiped < 700, push = Math.hypot(looker.sx || 0, looker.sy || 0), away = push > .35 && -looker.sx * a - (opt.flip ? -looker.sy : looker.sy) * b < 0 && t.off > .03;
+  q.grip += ((busy && !away && !q.lost ? 1 : 0) - q.grip) * Math.min(1, dt * (away ? 25 : 9)); q.near = t.off; onFoe = away ? 0 : 1;
+  const ease = Math.min(1, dt * 18), ia = dt > 0 ? 1 / dt : 0; q.vy += (Math.max(-3, Math.min(3, round(t.y - q.yaw) * ia)) - q.vy) * ease; q.vp += (Math.max(-2, Math.min(2, (t.p - q.pitch) * ia)) - q.vp) * ease; q.yaw = t.y; q.pitch = t.p;
+  const pull = 1 - Math.exp(-L.pull * q.grip * dt), k = L.follow * q.grip * dt; yaw += a * pull + q.vy * k; pitch = Math.max(-1.4, Math.min(1.4, pitch + b * pull + q.vp * k));
+}
+// Shots that are nearly on a locked enemy go to the enemy, so the aim does not have to be exact
+function bendShot() {
+  const L = LOCK[opt.lock], q = held1; if (!L || !q.e || q.lost || q.near > .035 + .35 / Math.max(3, Math.hypot(q.e.x - me.x, q.e.z - me.z))) return; const e = q.e, dx = e.x - me.x, dz = e.z - me.z; input.yaw += round(Math.atan2(-dx, -dz) - input.yaw) * L.bend; input.pitch += (Math.atan2(e.y + eyeHeight(e) - .38 - me.y - eyeHeight(me), Math.hypot(dx, dz)) - me.bloom * .4 - input.pitch) * L.bend;
+}
 function readInput(dt) {
+  if (TOUCH) { const q = 1 - Math.exp(-dt * 38); swing(queue[0] * q, queue[1] * q); queue[0] -= queue[0] * q; queue[1] -= queue[1] * q; }
   const eased = Math.min(1, dt * 18); pitch = Math.min(1.4, pitch + kickUp * eased); yaw += kickSide * eased; kickUp -= kickUp * eased; kickSide -= kickSide * eased;   // recoil is spread over a few frames
   const k = c => keys.has(c); if (k('ArrowLeft')) yaw += dt * 2.2; if (k('ArrowRight')) yaw -= dt * 2.2; if (k('ArrowUp')) pitch += dt * 1.4; if (k('ArrowDown')) pitch -= dt * 1.4;
-  input.mx = (k('KeyD') ? 1 : 0) - (k('KeyA') ? 1 : 0) + stick.x; input.mz = (k('KeyS') ? 1 : 0) - (k('KeyW') ? 1 : 0) + stick.y; input.fire = k('fire') || tch.fireL || tch.fireR; input.jump = k('Space') || tch.jump; input.crouch = k('KeyC') || tch.duck; input.walk = k('ShiftLeft') || k('ShiftRight') || (style === 'fast' && stick.y < -.85 && Math.abs(stick.x) < .5); input.ads = (k('aim') || tch.aim) && !!GUNS[me.guns[me.slot].id].zoom && !me.reload; input.use = k('KeyE') || tch.use;
+  input.mx = (k('KeyD') ? 1 : 0) - (k('KeyA') ? 1 : 0) + stick.x; input.mz = (k('KeyS') ? 1 : 0) - (k('KeyW') ? 1 : 0) + stick.y; input.fire = k('fire') || tch.fireL || tch.fireR; input.jump = k('Space') || tch.jump; input.crouch = k('KeyC') || tch.duck; input.walk = k('ShiftLeft') || k('ShiftRight') || (stick.y < -.85 && Math.abs(stick.x) < .5); input.ads = (k('aim') || tch.aim) && !!GUNS[me.guns[me.slot].id].zoom && !me.reload; input.use = k('KeyE') || tch.use;
   if (looker.id !== null) lookStick(dt);
-  if (me.alive && (opt.help || opt.pad)) {                                  // gentle pull towards an enemy already near the crosshair
-    let best = null, bs = TOUCH ? .12 : .05; for (const e of sim.ents) if (e.alive && sim.foe(me, e)) { const dx = e.x - me.x, dz = e.z - me.z, d = Math.hypot(dx, dz); if (d > 60) continue; const py = Math.atan2(e.y + eyeHeight(e) - .35 - me.y - eyeHeight(me), d); let a = (Math.atan2(-dx, -dz) - yaw) % (Math.PI * 2); if (a > Math.PI) a -= Math.PI * 2; if (a < -Math.PI) a += Math.PI * 2; const s = Math.hypot(a, py - pitch); if (s < bs && M.canSee(me.x, me.y + eyeHeight(me), me.z, e.x, e.y + 1.3, e.z)) { bs = s; best = [a, py - pitch]; } }
-    onFoe = best ? 1 : 0; if (best && opt.help && (input.fire || performance.now() - swiped < 500 || !TOUCH)) {   // never turns the view by itself
-      const r = Math.min(1, dt * (input.fire ? 7 : 3)) * (performance.now() - swiped < 90 ? .25 : 1); yaw += best[0] * r; pitch += best[1] * r; }
-  }
+  aimLock(dt);
   if (third && me.alive) {                                     // shoot at what the camera is pointing at
     const f = V(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)), c = cam.position, h = M.trace(c.x, c.y, c.z, f.x, f.y, f.z, 120); let d = h ? h.d : 120; for (const e of sim.ents) if (e.alive && sim.foe(me, e)) { const b = sim.hitBody(e, c.x, c.y, c.z, f.x, f.y, f.z, d, 0); if (b) d = b.d; } d = Math.max(d, 4.5);
     const tx = c.x + f.x * d - me.x, ty = c.y + f.y * d - me.y - eyeHeight(me), tz = c.z + f.z * d - me.z; input.yaw = Math.atan2(-tx, -tz); input.pitch = Math.atan2(ty, Math.hypot(tx, tz));
     // The hands and gun follow the view itself. Only a slowly changing share of the difference shows, or they would jerk each time the crosshair passes from something near to something far
     const q = Math.min(1, dt * 4), w = Math.atan2(Math.sin(input.yaw - yaw), Math.cos(input.yaw - yaw)); lean[0] += (Math.max(-.12, Math.min(.12, w)) - lean[0]) * q; lean[1] += (Math.max(-.12, Math.min(.12, input.pitch - pitch)) - lean[1]) * q; bodies[me.id].view = { yaw: yaw + lean[0], pitch: pitch + lean[1] };
   } else { input.yaw = yaw; input.pitch = pitch; bodies[me.id].view = null; }
+  if (me.alive) bendShot();
   if (opt.auto && me.alive && !input.fire) autoFire(dt);
 }
 
@@ -343,12 +371,15 @@ function menuScene(dt) {
 }
 function camera(dt) {
   if (!sim) return void menuScene(dt);
-  shake *= Math.exp(-dt * 6); const g = GUNS[me.guns[me.slot].id], w = !me.alive && watch?.alive ? watch : null, z = me.alive && input.ads ? g.zoom || 1 : 1, wide = innerWidth < innerHeight ? 88 : 74; fov += (wide / (third && !g.scope ? 1 + (z - 1) * .6 : z) + (me.sprint ? 5 : 0) - fov) * Math.min(1, dt * 14); setFov(fov);
+  rush += ((me.alive && me.sprint ? 6 : 0) - rush) * Math.min(1, dt * 5); shake *= Math.exp(-dt * 6); const g = GUNS[me.guns[me.slot].id], w = !me.alive && watch?.alive ? watch : null, z = me.alive && input.ads ? g.zoom || 1 : 1, wide = innerWidth < innerHeight ? 88 : 74; fov += (wide / (third && !g.scope ? 1 + (z - 1) * .6 : z) + rush - fov) * Math.min(1, dt * 14); setFov(fov);
   const inside = me.alive && (!third || (g.scope && input.ads)); let e = w || me, y = w ? w.yaw : yaw, p = w ? w.pitch * .5 : me.alive ? pitch : -.35; const r = shake * .03; cam.rotation.set(p + (Math.random() - .5) * r, y + (Math.random() - .5) * r, 0, 'YXZ');
   if (Math.abs(me.y - footY) > .6 || !me.ground && !me.climb) footY = me.y; else footY += (me.y - footY) * Math.min(1, dt * 16);
-  if (inside) { // a slow, small, rounded step motion, and steps in the ground are climbed smoothly
+  if (inside) { trail.at = null; // a slow, small, rounded step motion, and steps in the ground are climbed smoothly
     cam.position.set(me.x, footY + eyeHeight(me) + Math.sin(arms.t) * .007 * arms.stride - (arms.dip || 0) * .55, me.z); }
-  else { const o = V(e.x, (e === me ? footY : e.y) + (e.alive ? eyeHeight(e) + .12 : .9), e.z), aim = input.ads && e === me ? .6 : 1, back = V((e.alive ? .52 : 0), 0, (e.alive ? 2.5 : 3.6) * aim).applyEuler(cam.rotation), l = back.length(); back.normalize(); const h = M.trace(o.x, o.y, o.z, back.x, back.y, back.z, l + .25), want = h ? Math.max(.1, h.d - .25) : l; boom = want < boom ? Math.max(want, boom + (want - boom) * Math.min(1, dt * 30)) : boom + (want - boom) * Math.min(1, dt * 5); const d = Math.min(boom, h ? h.d - .08 : l * 1.5); cam.position.copy(o).addScaledVector(back, d); }
+  else { const goal = V(e.x, (e === me ? footY : e.y) + (e.alive ? eyeHeight(e) + .12 : .9), e.z), aim = input.ads && e === me ? .6 : 1, back = V((e.alive ? .52 : 0), 0, (e.alive ? 2.5 : 3.6) * aim).applyEuler(cam.rotation), l = back.length();
+    // The camera follows a touch behind, so starts, stops and side steps look soft instead of nailed to the soldier
+    if (!trail.at || trail.at.distanceTo(goal) > 1.6) { trail.at = goal.clone(); trail.v = V(); } else if (dt > 0) { const w = 30, x = trail.at.clone().sub(goal), q = trail.v.clone().addScaledVector(x, w).multiplyScalar(dt), f = Math.exp(-w * dt); trail.v.addScaledVector(q, -w).multiplyScalar(f); trail.at.copy(goal).addScaledVector(x.add(q), f); if (M.solid(trail.at.x, trail.at.y, trail.at.z)) { trail.at.copy(goal); trail.v.set(0, 0, 0); } }
+    const o = trail.at.clone(); back.normalize(); const h = M.trace(o.x, o.y, o.z, back.x, back.y, back.z, l + .25), want = h ? Math.max(.1, h.d - .25) : l; boom = want < boom ? Math.max(want, boom + (want - boom) * Math.min(1, dt * 30)) : boom + (want - boom) * Math.min(1, dt * 5); const d = Math.min(boom, h ? h.d - .08 : l * 1.5); cam.position.copy(o).addScaledVector(back, d); }
   cam.updateMatrixWorld(); return inside;
 }
 function setFov(f) { if (Math.abs(cam.fov - f) > .01) { cam.fov = f; cam.updateProjectionMatrix(); } }

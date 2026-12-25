@@ -102,3 +102,8 @@ tr.us td{background:#f08a2433}tr.them td{background:#3fa4e633}tr.me td{font-weig
 #arrange{margin-left:10px}#arranger{position:fixed;left:50%;top:27%;transform:translate(-50%,-50%);z-index:5;text-align:center;background:var(--teal);border-radius:6px;padding:8px 14px 12px}#arranger p{margin:0 0 8px;font-weight:600}#arranger button{font-size:20px;padding:6px 20px;margin:0 4px}
 .arranging #hud>:not(#touch):not(#radar):not(#top):not(#vitals){visibility:hidden}.arranging #stick,.arranging #look,.arranging #bar{pointer-events:auto;touch-action:none}.arranging #touch>:is(button,#stick,#look,#bar){outline:2px dashed var(--sand);outline-offset:3px}.arranging #touch>.moving{outline:3px solid var(--us)}.arranging #runLock{display:none}
 #version{float:right;opacity:.65;font-size:14px;margin-top:14px}
+/* Settings */
+.cols label output{float:right;opacity:.75;font-variant-numeric:tabular-nums}
+@media(max-height:520px) and (orientation:landscape){#pause .row{margin-top:6px}#pause .seg button{min-height:36px}#pause .cols{margin:4px 0}#pause .cols label{font-size:15px}#pause .cols .tick{min-height:34px}#pause input[type=range]{height:22px}}
+@media(max-height:520px) and (orientation:landscape){#pause h2{font-size:24px;margin:0;line-height:1.1}#pause .row{display:inline-flex;align-items:center;gap:8px;width:calc(50% - 8px);margin-right:4px}#pause .row .seg{flex:1}#pause .seg button{font-size:15px;padding:2px 4px}#pause .row>span{font-size:15px;white-space:nowrap}}
+@media(max-height:350px) and (orientation:landscape){#pause .cols label{font-size:14px;line-height:1.15}#pause input[type=range]{height:16px}#pause .cols .tick{min-height:28px}#pause #resume,#pause #arrange,#pause #quit{min-height:36px;padding:2px 16px;font-size:18px}}
