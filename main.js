@@ -22,14 +22,36 @@ const save = () => { try { localStorage.setItem('dustline', JSON.stringify(opt))
 THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `vec3 film(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 vec3 CustomToneMapping(vec3 c){c=max(c,0.)*toneMappingExposure;float l=dot(c,vec3(.2126,.7152,.0722));vec3 a=film(c),b=c*(film(vec3(l)).r/max(l,1e-4));b=mix(b,vec3(1.),smoothstep(.75,1.6,max(b.r,max(b.g,b.b)))*.6);
 c=clamp(mix(a,b,.4),0.,1.);c=mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,.9);return c+(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5)*.004*(.2+c);}`);
+// Soft shadow edges need sixteen looks at the shadow map. Most of the picture is fully lit or fully shaded, so look at five
+// spread points first and stop there when they agree.
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace('uv -= f * texelSize;', `uv -= f * texelSize;
+vec4 far = vec4(texture2DCompare(shadowMap, uv - texelSize, shadowCoord.z), texture2DCompare(shadowMap, uv + vec2(2. * dx, -dy), shadowCoord.z), texture2DCompare(shadowMap, uv + vec2(-dx, 2. * dy), shadowCoord.z), texture2DCompare(shadowMap, uv + 2. * texelSize, shadowCoord.z));
+float seen = dot(far, vec4(1.)) + texture2DCompare(shadowMap, uv + f * texelSize, shadowCoord.z); if (seen < .5) return 0.; if (seen > 4.5) return 1.;`);
+// A surface turned away from the sun gets none of it, so its shadow isn't looked up at all
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace('( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap', '( directLight.visible && receiveShadow && dot( geometryNormal, directLight.direction ) > 0. ) ? getShadow( directionalShadowMap');
+// The two flash lights are dark nearly always, and a dark light needs no sums either
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replaceAll('RE_Direct( directLight,', 'if ( directLight.visible && dot( geometryNormal, directLight.direction ) > 0. ) RE_Direct( directLight,');
 const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.CustomToneMapping; renderer.toneMappingExposure = .56; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.autoClear = false;
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(74, 1, .06, 1200), gunCam = new THREE.PerspectiveCamera(56, 1, .01, 10);
 let mode = opt.mode, style = opt.style, town, fx, sim = null, me = null, arms = null, bodies = [], blobs = [], lootView = new Map(), nadeView = new Map(), bomb, state = 'loading', input = blankInput(), yaw = 0, pitch = 0, third = false, fov = 74, shake = 0, room = null, watch = null, clock = performance.now(), menuT = 0, look = [0, 0], thick = 0, pings = [], lastPing = 0;
 
-let detail = 1, slowT = 0, slowN = 0;                          // drops the picture size a step at a time if frames take too long
-function pace(dt) { if (dt > .09) return; slowT += dt; if (++slowN < 45) return; const ms = slowT / slowN * 1000; slowT = slowN = 0; if (ms > 20 && detail > .55) { detail = Math.max(.55, detail - .15); resize(); } }
-function resize() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, opt.sharp ? 1.75 : 1.25) * detail); renderer.setSize(w, h, false); cam.aspect = gunCam.aspect = w / h; gunCam.updateProjectionMatrix(); if (fx) fx.mat.uniforms.scale.value = renderer.domElement.height; }
+// How sharp the picture is, as steps of picture dots per screen point. Phones start in the middle and climb while every frame
+// arrives on time, so each phone settles at the sharpest picture it can keep smooth. `fit` remembers the step for next time.
+const STEPS = [.7, .85, 1, 1.12, 1.25, 1.4, 1.55, 1.75], TOP = STEPS.length - 1; let fit = 5, most = TOP, beat = 0, times = [], calm = 0, tried = 0, half = false, settled = false;
+function sharpness() { fit = opt.sharp ? TOP : Math.min(TOP - 1, Math.max(2, opt.fit ?? 5)); most = opt.sharp ? TOP : TOP - 1; times = []; calm = tried = 0; half = settled = false; resize(); }
+function setFit(n) { fit = n; resize(); if (!opt.sharp && !settled) { opt.fit = n; save(); } }
+function pace(dt) {
+  if (dt > .09) { times = []; return; } times.push(dt * 1000); if (times.length < 60) return;
+  const sorted = times.slice().sort((a, b) => a - b), usual = sorted[12]; beat = beat ? Math.min(beat, usual) : usual; if (half) beat = Math.max(beat, 15);
+  const late = times.filter(t => t > Math.max(beat, 8) * 1.5).length / 60; times = []; if (settled) return;
+  if (late > .1 || sorted[30] > 21) {
+    calm = 0; if (beat < 12 && fit <= 3 && !half) { half = true; beat = 0; setFit(5); return; }       // a fast screen the phone can't keep up with: every second frame, evenly
+    if (fit > 0) { most = Math.max(0, fit - 1); tried++; setFit(fit - 1); }
+    else if (tried > 3 && usual > 28) { settled = true; setFit(4); }                                  // no size helped, so the phone itself is holding it to 30 (saving power)
+  } else if (late < .02 && ++calm >= 4 && fit < most && !input.ads && !input.fire) { calm = 0; setFit(fit + 1); }
+}
+function resize() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, STEPS[fit])); renderer.setSize(w, h, false); cam.aspect = gunCam.aspect = w / h; gunCam.updateProjectionMatrix(); if (fx) fx.mat.uniforms.scale.value = renderer.domElement.height; }
 addEventListener('resize', () => { resize(); placeControls(); });
 
 // The scenery for the current map. Only one is kept at a time.
@@ -56,7 +78,7 @@ modeButtons(); selects('m-', menuMap); choices('views', [['first', 'First person
 const KEYS = [['W A S D', 'Move'], ['Mouse', 'Look, fire, right button to aim'], ['Shift', 'Sprint'], ['C', 'Crouch or slide'], ['Space', 'Jump'], ['1 2 3 4', 'Guns, pistol, knife (or wheel)'], ['R', 'Reload'], ['E', 'Swap weapon, plant, defuse'], ['G', 'Grenade'], ['V', 'First or third person'], ['X', 'Mark a spot, bots go there'], ['Tab', 'Scores']];
 for (const [k, d] of KEYS) { const a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = k; b.textContent = d; $('keys').append(a, b); } if (TOUCH) $('keys').hidden = true;
 const record = () => { $('record').textContent = opt.played ? `Your record: ${opt.won} wins in ${opt.played} matches, ${opt.kills} kills, best match ${opt.best}.` : ''; };
-for (const k of ['sens', 'sensY', 'aimSens', 'vol']) { const tell = () => { $(k).labels[0].querySelector('output').textContent = Math.round(opt[k] * 100) + '%'; }; $(k).value = opt[k]; tell(); $(k).oninput = () => { opt[k] = +$(k).value; Sound.vol = opt.vol; tell(); save(); }; } choices('locks', [['off', 'Off'], ['light', 'Light'], ['strong', 'Strong']], 'lock', () => {}); for (const k of ['auto', 'pad', 'flip', 'sharp']) { $(k).checked = opt[k]; $(k).onchange = () => { opt[k] = $(k).checked; detail = 1; save(); resize(); document.body.classList.toggle('pad', opt.pad); placeControls(); }; } document.body.classList.toggle('pad', opt.pad); $('padRow').hidden = $('arrange').hidden = !TOUCH; Sound.vol = opt.vol;
+for (const k of ['sens', 'sensY', 'aimSens', 'vol']) { const tell = () => { $(k).labels[0].querySelector('output').textContent = Math.round(opt[k] * 100) + '%'; }; $(k).value = opt[k]; tell(); $(k).oninput = () => { opt[k] = +$(k).value; Sound.vol = opt.vol; tell(); save(); }; } choices('locks', [['off', 'Off'], ['light', 'Light'], ['strong', 'Strong']], 'lock', () => {}); for (const k of ['auto', 'pad', 'flip', 'sharp']) { $(k).checked = opt[k]; $(k).onchange = () => { opt[k] = $(k).checked; save(); if (k === 'sharp') sharpness(); document.body.classList.toggle('pad', opt.pad); placeControls(); }; } document.body.classList.toggle('pad', opt.pad); $('padRow').hidden = $('arrange').hidden = !TOUCH; Sound.vol = opt.vol;
 
 function lock() { if (TOUCH) return; try { const p = $('view').requestPointerLock?.(); p?.catch?.(() => {}); } catch {} }
 function start() { play(new Sim(rules()), 0); }
@@ -71,7 +93,7 @@ function play(game, id) {
 // Draw one of everything out of sight before the match, so nothing has to be prepared the first time it appears
 let warmed = null;
 function warm() {
-  if (warmed === town || !renderer) return; warmed = town; const was = [], extra = [], show = o => { was.push([o, o.visible, o.frustumCulled, o.count]); o.visible = true; o.frustumCulled = false; if (o.isInstancedMesh && !o.count) o.count = 1; };
+  if (warmed === town || !renderer) return; warmed = town; bodies.forEach((s, i) => { const w = sim.ents[i].guns[sim.ents[i].slot]; if (w) s.hold(w.id, w.gold); }); const was = [], extra = [], show = o => { was.push([o, o.visible, o.frustumCulled, o.count]); o.visible = true; o.frustumCulled = false; if (o.isInstancedMesh && !o.count) o.count = 1; };
   for (const [home, far] of [[scene, -60], [arms.scene, -60]]) { for (const id of Object.keys(GUNS)) { const g = makeGun(id); g.position.set(0, far, 0); home.add(g); extra.push([home, g]); } } const n = makeNade(); n.position.y = -60; scene.add(n); extra.push([scene, n]);
   scene.traverse(show); arms.scene.traverse(show); renderer.shadowMap.autoUpdate = opt.sharp; renderer.setViewport(0, 0, 8, 8); cam.updateMatrixWorld(); renderer.render(scene, cam); held.hOn.value = 1; renderer.render(arms.scene, gunCam); held.hOn.value = 0; renderer.setViewport(0, 0, innerWidth, innerHeight); renderer.clear();
   for (const [o, v, c, k] of was) { o.visible = v; o.frustumCulled = c; if (o.isInstancedMesh) o.count = k; } for (const [h, g] of extra) h.remove(g);
@@ -402,8 +424,8 @@ function tick(dt) {
 }
 setInterval(() => { if (document.hidden && room?.hosting && sim && !window.dustline.hold) { const now = performance.now(), dt = Math.min(1.2, (now - clock) / 1000); clock = now; for (let l = dt; l > 1e-4; l -= 1 / 30) sim.step(Math.min(l, 1 / 30)); room.sync(sim, dt); sim.events.length = 0; } }, 50);
 // Screens refresh evenly, but the browser's clock wobbles. Even steps, with the difference paid back slowly, keep motion from shivering
-let even = 1 / 60, owed = 0;
-function loop(now) { requestAnimationFrame(loop); const dt = Math.min(.1, (now - clock) / 1000); clock = now; if (window.dustline.hold) return; let step = dt; if (Math.abs(dt - even) < even * .45) { even += (dt - even) * .05; owed += dt - even; const back = owed * .1; owed -= back; step = even + back; } else { even += (dt - even) * .15; owed = 0; } tick(step); if (state === 'play') pace(dt); }
+let even = 1 / 60, owed = 0, odd = false;
+function loop(now) { requestAnimationFrame(loop); if (half && (odd = !odd)) return; const dt = Math.min(.1, (now - clock) / 1000); clock = now; if (window.dustline.hold) return; if (state === 'play') pace(dt); let step = dt; if (Math.abs(dt - even) < even * .45) { even += (dt - even) * .05; owed += dt - even; const back = owed * .1; owed -= back; step = even + back; } else { even += (dt - even) * .15; owed = 0; } tick(step); }
 
 // ---------- playing with friends ----------
 const say = t => { $('roomNote').textContent = t; };
@@ -427,7 +449,7 @@ const invited = cleanCode(location.hash);
 window.dustline = { look: turn, get room() { return room; }, get state() { return state; }, hold: false, tick, start, get sim() { return sim; }, get me() { return me; }, input: () => input, aim: (y, p) => { yaw = y; pitch = p; }, view: v => { third = v; }, cam, renderer, opt, keys, scene, bodies: () => bodies, arms: () => arms, bodies: () => bodies, props: () => props, free: (x, y, z, ry, rx, f = 62) => { cam.position.set(x, y, z); cam.rotation.set(rx, ry, 0, 'YXZ'); setFov(f); cam.updateMatrixWorld(); renderer.clear(); renderer.render(scene, cam); } };
 (async () => {
   try {
-    await new Promise(r => setTimeout(r, 30)); M.loadMap(opt.map); scenery(); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); resize(); $('play').textContent = 'Loading soldiers'; await Promise.all([loadSoldier(opt.sharp), surfacesReady()]); for (const id of Object.keys(GUNS)) makeGun(id);
+    await new Promise(r => setTimeout(r, 30)); M.loadMap(opt.map); scenery(); fx = new Effects(scene); bomb = makeBomb(); bomb.visible = false; scene.add(bomb); sharpness(); $('play').textContent = 'Loading soldiers'; await Promise.all([loadSoldier(opt.sharp), surfacesReady()]); for (const id of Object.keys(GUNS)) makeGun(id);
     showSquad(true); state = 'menu'; record(); menuMap(); $('play').disabled = $('friends').disabled = false; $('play').textContent = 'Play'; if (invited.length === 6) { lobby(); $('joinCode').value = invited; say('You were invited. Type a name, then press Join.'); } requestAnimationFrame(loop);
   } catch (err) { console.error(err); $('play').textContent = 'Could not load'; $('record').textContent = 'The game could not start. Check your connection, then reload the page.'; }
 })();

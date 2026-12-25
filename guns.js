@@ -108,7 +108,10 @@ function modelGun(id) {
   g.userData = info; return g;
 }
 
-export function makeLoot(kind, gun, gold) {
+// Each kind of loot is built once and then copied, so guns that come back during a match cost nothing to prepare
+const shelf = {};
+export function makeLoot(kind, gun, gold) { const p = shelf[kind + gun + gold] ||= (q => { q.traverse(o => { o.userData = {}; }); return q; })(buildLoot(kind, gun, gold)), c = p.clone(); c.userData.item = c.children[0]; return c; }
+function buildLoot(kind, gun, gold) {
   const root = new THREE.Group(), g = new THREE.Group(); root.add(g); let tint = 0xffd27a;
   if (kind === 'gun') { const m = makeGun(gun, gold); m.rotation.z = Math.PI / 2 * .0; m.position.z = .12; g.add(m); g.scale.setScalar(1.25); tint = { sniper: 0xe0a030, rifle: 0x4fa3e0, shotgun: 0x7cc46a, smg: 0x7cc46a }[gun] || 0xffffff; if (gold) tint = 0xffc21f; }
   if (kind === 'med') { const w = mt(0xe9e6dc, .6, 0); cube(g, w, .42, .28, .16, 0, 0, 0); const r = mt(0xc22a22, .6, 0); for (const z of [.082, -.082]) { cube(g, r, .16, .05, .004, 0, 0, z); cube(g, r, .05, .16, .004, 0, 0, z); } cube(g, BLACK, .12, .03, .03, 0, .16, 0); tint = 0xe05548; }
@@ -119,5 +122,6 @@ export function makeLoot(kind, gun, gold) {
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(.46, .46, gold ? 9 : 1.3, 28, 1, true), new THREE.ShaderMaterial({ uniforms: { c: { value: new THREE.Color(tint) } }, vertexShader: `varying float h;void main(){h=position.y/${gold ? '9.' : '1.3'}+.5;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`, fragmentShader: 'uniform vec3 c;varying float h;void main(){gl_FragColor=vec4(c,.3*pow(1.-h,2.));}', transparent: true, side: THREE.DoubleSide, depthWrite: false })); beam.position.y = gold ? 4.5 : .67; root.add(beam);
   g.position.y = .62; root.userData.item = g; return root;
 }
-export function makeNade() { const g = new THREE.Group(), b = new THREE.Mesh(new THREE.SphereGeometry(.045, 16, 12), mt(0x47502f, .7, .2)); b.scale.y = 1.2; g.add(b); const t = new THREE.Mesh(new THREE.CylinderGeometry(.014, .018, .035, 10), STEEL); t.position.y = .062; g.add(t); cube(g, STEEL, .012, .07, .018, .026, .04, 0); return g; }
+let nade = null; export const makeNade = () => (nade ||= buildNade()).clone();
+function buildNade() { const g = new THREE.Group(), b = new THREE.Mesh(new THREE.SphereGeometry(.045, 16, 12), mt(0x47502f, .7, .2)); b.scale.y = 1.2; g.add(b); const t = new THREE.Mesh(new THREE.CylinderGeometry(.014, .018, .035, 10), STEEL); t.position.y = .062; g.add(t); cube(g, STEEL, .012, .07, .018, .026, .04, 0); return g; }
 export function makeBomb() { const g = new THREE.Group(); cube(g, mt(0x5c5334, .8, 0), .34, .13, .24, 0, .065, 0); for (const x of [-.1, 0, .1]) { const r = rod(g, mt(0xb9a27a, .8, 0), .034, -.11, .11, .15, x); r.castShadow = true; } cube(g, BLACK, .15, .03, .1, 0, .195, 0); cube(g, new THREE.MeshBasicMaterial({ color: 0x30361c }), .1, .004, .035, 0, .212, -.02); const l = cube(g, new THREE.MeshBasicMaterial({ color: 0xff2010 }), .016, .012, .016, .05, .215, .028); g.userData.lamp = l; g.traverse(o => { if (o.isMesh) o.castShadow = true; }); return g; }
