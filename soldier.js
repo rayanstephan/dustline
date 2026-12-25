@@ -43,6 +43,7 @@ function reach(a, b, c, target, pole) {                    // two-bone limb: sho
   v3.copy(pa).addScaledVector(dir, d); aimBone(b, v1.subVectors(pc, pb), v2.subVectors(v3, pb));
 }
 
+const toRoot = new THREE.Matrix4(), toFig = new THREE.Matrix4(), qRoot = Q(), qBack = Q();
 // Moves o[k] towards a value with no sudden start or stop, at the same pace whatever the frame rate
 const glide = (o, k, to, w, dt) => { const x = (o[k] ||= 0) - to, v = o[k + '_'] || 0, q = (v + w * x) * dt, f = Math.exp(-w * dt); o[k + '_'] = (v - w * q) * f; return o[k] = to + (x + q) * f; };
 // On phones the big shadow picture is drawn once, without the soldiers. Each soldier's own shadow is its body drawn a second
@@ -114,21 +115,55 @@ export class Soldier {
     else { // Standing still: the feet stay where they are while the chest turns, then step round to catch up
       const gap = wrap(this.foot - face); if (Math.abs(gap) > .85) this.pivot = true; else if (Math.abs(gap) < .06) this.pivot = false; if (this.pivot) this.foot -= gap * Math.min(1, dt * 7); this.swing = 0; this.hips = Math.max(-1.25, Math.min(1.25, wrap(this.foot - face))); this.foot = face + this.hips; }
     // Weight: the body leans into a start, out of a stop, and the knees give when it lands
-    const w0 = this.was ||= { vx: e.vx, vz: e.vz, y: e.y, vy: 0, ground: true }, ia = dt > 0 ? 1 / dt : 0, q = Math.min(1, dt * 6); this.acc ||= [0, 0]; this.acc[0] += (Math.max(-26, Math.min(26, (e.vx - w0.vx) * ia)) - this.acc[0]) * q; this.acc[1] += (Math.max(-26, Math.min(26, (e.vz - w0.vz) * ia)) - this.acc[1]) * q;
+    const w0 = this.was ||= { vx: e.vx, vz: e.vz, y: e.y, vy: 0, ground: true }, ia = dt > 0 ? 1 / dt : 0, hard = Math.hypot(e.vx - w0.vx, e.vz - w0.vz) * ia, q = Math.min(1, dt * (hard > 5 ? 11 : 3.6)); this.acc ||= [0, 0]; this.acc[0] += (Math.max(-26, Math.min(26, (e.vx - w0.vx) * ia)) - this.acc[0]) * q; this.acc[1] += (Math.max(-26, Math.min(26, (e.vz - w0.vz) * ia)) - this.acc[1]) * q;
     if (e.ground && !w0.ground && w0.vy < -2) { this.dip = Math.min(.3, -w0.vy * .036); this.dipT = 0; } this.dipT = (this.dipT || 0) + dt; const u = this.dipT / .1, sink = this.dip ? this.dip * u * Math.exp(1 - u) : 0; if (dt > 0) { w0.vy = (e.y - w0.y) * ia; w0.vx = e.vx; w0.vz = e.vz; w0.y = e.y; w0.ground = e.ground; }
-    const ry = face + this.hips, rs = Math.sin(ry), rc = Math.cos(ry), fwdA = -this.acc[0] * rs - this.acc[1] * rc, sideA = this.acc[0] * rc - this.acc[1] * rs; this.fig.rotation.set(glide(this, 'tipX', -fwdA * .0065, 16, dt), 0, glide(this, 'tipZ', -sideA * .0065, 16, dt)); this.flinch = (this.flinch || 0) * Math.exp(-dt * 8);
-    const run = Math.max(0, Math.min(1, (speed - 2) / 2)), move = Math.max(this.pivot ? .55 : 0, Math.min(1, speed / 1.1)), want = [1 - move, move * (1 - run), move * run]; ['Idle', 'Walk', 'Run'].forEach((n, i) => { this.w[i] += (want[i] - this.w[i]) * Math.min(1, dt * 10); this.act[n].setEffectiveWeight(this.w[i]); });
+    const ry = face + this.hips, rs = Math.sin(ry), rc = Math.cos(ry), fwdA = -this.acc[0] * rs - this.acc[1] * rc, sideA = this.acc[0] * rc - this.acc[1] * rs; this.fig.rotation.set(glide(this, 'tipX', Math.tanh(-fwdA / 20) * (fwdA > 0 ? .34 : .3), 13, dt), 0, glide(this, 'tipZ', Math.tanh(-sideA / 20) * .3, 13, dt));
+    this.fig.position.set(0, .95, 0).sub(v1.set(0, .95, 0).applyEuler(this.fig.rotation));   // the body tips around the hips, and the feet go out to the other side to push or to brake
+    this.flinch = (this.flinch || 0) * Math.exp(-dt * 8);
+    const run = Math.max(0, Math.min(1, (speed - 2) / 2)), move = Math.min(1, speed / 1.1), want = [1 - move, move * (1 - run), move * run]; ['Idle', 'Walk', 'Run'].forEach((n, i) => { this.w[i] += (want[i] - this.w[i]) * Math.min(1, dt * 10); this.act[n].setEffectiveWeight(this.w[i]); });
     // Walking and running share one stride, so blending between them never makes the legs stumble. The pace matches the ground covered
-    const pace = (speed / 1.92 / 1.03 * (1 - run) + speed / (4.5 + Math.max(0, speed - 5) * .5) / .7 * run), rate = !e.ground ? .15 : Math.max(this.pivot ? .95 : .3, pace) * (back ? -1 : 1); this.stride = (((this.stride || 0) + rate * dt) % 1 + 1) % 1; for (const [n, o] of [['Walk', 0], ['Run', .1]]) { const q = this.act[n]; q.setEffectiveTimeScale(0); q.time = (this.stride + o) % 1 * q.getClip().duration; }
+    // One stride of the recorded walk covers 1.6 m and of the run 2.8 m. People go faster mostly by reaching further, so the steps lengthen first and only then quicken. Starts and stops take short, quick steps
+    const open = .7 + .3 * glide(this, 'open', fwdA < -7 ? .1 : move * run, fwdA < -7 ? 14 : 4.5, dt), own = 1.6 * (1 - run) + 2.81 * run, beat = Math.max((speed / 1.75) * (1 - run) + (1.08 + .085 * speed) * run, speed / own / 1.2) / (1 - run + run * open) * (1 + (this.vary || 0) * .05), rate = !e.ground ? .15 : Math.max(.3, beat) * (back ? -1 : 1); this.reachOut = Math.max(.55, Math.min(1.2, speed / own / Math.max(.3, beat))); this.stride = (((this.stride || 0) + rate * dt) % 1 + 1) % 1; for (const [n, o] of [['Walk', 0], ['Run', .1]]) { const q = this.act[n]; q.setEffectiveTimeScale(0); q.time = (this.stride + o) % 1 * q.getClip().duration; }
     this.root.rotation.y = ry; this.pose(dt); for (const [q, still] of this.trunk) q.quaternion.slerp(still, .65);   // someone aiming holds the chest steady while the legs work
     this.root.updateMatrixWorld(true); if (!near) { if (this.gun) this.place(e, dt); return; }
-    // Crouch and jump: lower the hips and keep the feet planted
-    const low = duck * .5 + sink; if (low > .01 || !e.ground) { const fl = v1.setFromMatrixPosition(b.LeftFoot.matrixWorld).clone(), fr = v1.setFromMatrixPosition(b.RightFoot.matrixWorld).clone(); this.lower(low); const knee = V().set(-Math.sin(this.root.rotation.y), .1, -Math.cos(this.root.rotation.y)); if (!e.ground) { const up = Math.max(0, Math.min(1, .5 + w0.vy * .12)); fl.y += .12 + up * .2; fr.y += .04 + up * .12; fl.addScaledVector(knee, .1); fr.addScaledVector(knee, -.12 * up); } if (e.slideT > 0) { fl.addScaledVector(knee, .5); fr.addScaledVector(knee, .25); } reach(b.LeftUpLeg, b.LeftLeg, b.LeftFoot, fl, knee); reach(b.RightUpLeg, b.RightLeg, b.RightFoot, fr, knee); }
-    const right = V().set(c, 0, -s), p = Math.max(-1, Math.min(1, this.nod)), lean = glide(this, 'stoop', e.sprint ? -.26 : speed > 3 ? -.12 : -.04, 9, dt) - duck * .3 - sink * .9;
+    this.legs(e, dt, speed, run, duck * .5 + sink, w0.vy);
+    const right = V().set(c, 0, -s), p = Math.max(-1, Math.min(1, this.nod)), lean = glide(this, 'stoop', e.sprint ? -.2 : speed > 3 ? -.1 : -.04, 5, dt) + Math.sin(this.breath * 1.7) * .011 - duck * .3 - sink * .9;
     for (const n of ['Spine', 'Spine1', 'Spine2']) { spinBone(b[n], UP, (-this.hips - .38) / 3); spinBone(b[n], right, (p * .75 + lean) / 3); } if (Math.abs(this.flinch) > .01) { spinBone(b.Spine1, this.hitAxis, this.flinch); spinBone(b.Head, this.hitAxis, -this.flinch * .5); } spinBone(b.Head, UP, .3); spinBone(b.Head, right, -lean * .8 + p * .15);
+    // The recorded run throws the chest to one side once per stride. The spine evens that out, and only a slow, small sway is left
+    { const h = v1.setFromMatrixPosition(b.Hips.matrixWorld), n = v2.setFromMatrixPosition(b.Neck.matrixWorld).sub(h), away = Math.atan2(n.x * rc - n.z * rs, n.y), wish = -this.fig.rotation.z + run * .035 * Math.sin((this.stride + .2) * Math.PI * 2); spinBone(b.Spine, v3.set(-rs, 0, -rc).clone(), glide(this, 'even', Math.max(-.2, Math.min(.2, wish - away)) * run, 16, dt)); }
     this.place(e, dt);
   }
-  lower(d) { const h = this.b.Hips; v1.setFromMatrixPosition(h.matrixWorld); v1.y -= d; h.parent.worldToLocal(v1); h.position.copy(v1); h.updateMatrixWorld(true); }
+  // Feet that touch the ground stay where they are while the body travels over them, as real feet do. The recorded legs only
+  // say where each foot would like to be; standing still, a foot that ends up too far away takes a small step
+  legs(e, dt, speed, run, low, vy) {
+    const b = this.b, root = this.root, fig = this.fig, still = 1 - Math.min(1, speed / 1.1), tx = fig.rotation.x, tz = fig.rotation.z, size = root.scale.x; this.breath = (this.breath ?? Math.random() * 9) + dt * (1 + run * .8); this.feet ||= [{ s: 'Left', x: 0, z: 0 }, { s: 'Right', x: 0, z: 0 }];
+    // No two steps are quite alike
+    const n = Math.floor(this.stride * 2); if (n !== this.nth) { this.nth = n; this.odd = Math.random() * 2 - 1; } glide(this, 'vary', this.odd * run, 9, dt);
+    toRoot.copy(root.matrixWorld).invert(); toFig.copy(fig.matrix).invert().multiply(toRoot); root.getWorldQuaternion(qRoot); qBack.copy(qRoot).multiply(q1.copy(fig.quaternion).invert()).multiply(q2.copy(qRoot).invert());
+    const hip = v1.setFromMatrixPosition(b.Hips.matrixWorld).applyMatrix4(toFig).y, far = this.reachOut * (1 + this.vary * .1) * (1 - still) + still, up = Math.max(.66, Math.min(.9, .54 + speed * .045)), moved = Math.hypot(root.position.x - (this.px ?? root.position.x), root.position.z - (this.pz ?? root.position.z)) > 1.5; this.px = root.position.x; this.pz = root.position.z;
+    for (const f of this.feet) {
+      const A = f.A ||= V(), T = f.T ||= V(); A.setFromMatrixPosition(b[f.s + 'Foot'].matrixWorld).applyMatrix4(toFig); T.setFromMatrixPosition(b[f.s + 'ToeBase'].matrixWorld).applyMatrix4(toFig); b[f.s + 'Foot'].getWorldQuaternion(f.q ||= Q()).premultiply(qBack);
+      const down = e.ground && T.y < .04; A.sub(T); if (T.y > .01) T.y = .01 + (T.y - .01) * ((up - (1 - this.open) * .2) * run + 1 - run); T.z = T.z * far + .07 * run - tx * (tx > 0 ? .95 : .5); T.x = T.x * (1 - run * .22) + tz * .5; T.applyMatrix4(root.matrixWorld); A.applyQuaternion(qRoot).multiplyScalar(size);
+      if (moved || !this.was) { f.x = f.z = 0; f.on = false; f.step = 0; }
+      if (down) {
+        if (!f.on) { f.on = true; f.lx = T.x + f.x; f.lz = T.z + f.z; } if (!f.step) { f.x = f.lx - T.x; f.z = f.lz - T.z; }
+        const gap = Math.hypot(f.x, f.z), other = this.feet[f.s === 'Left' ? 1 : 0];
+        if (speed > 1.2) { f.step = 0; const k = gap > .24 ? 1 - (1 - .24 / gap) * Math.min(1, dt * 16) : 1; f.x *= k; f.z *= k; f.lx = T.x + f.x; f.lz = T.z + f.z; }
+        else if (!f.step && !other.step && gap > (this.pivot ? .16 : .27)) { f.step = .001; f.sx = f.x; f.sz = f.z; }
+        if (f.step) { f.step = Math.min(1, f.step + dt / .26); const u = f.step, k = 1 - u * u * (3 - 2 * u); f.x = f.sx * k; f.z = f.sz * k; f.up = Math.sin(u * Math.PI) * .065; f.lx = T.x + f.x; f.lz = T.z + f.z; if (u === 1) f.step = 0; }
+      } else { if (f.on) { f.vx = dt > 0 ? (f.x - f.ox) / dt : 0; f.vz = dt > 0 ? (f.z - f.oz) / dt : 0; const v = Math.hypot(f.vx, f.vz); if (v > 3) { f.vx *= 3 / v; f.vz *= 3 / v; } } f.on = false; f.step = 0; for (const [p, v] of [['x', 'vx'], ['z', 'vz']]) { const w = 14, q = ((f[v] || 0) + w * f[p]) * dt, k = Math.exp(-w * dt); f[v] = ((f[v] || 0) - w * q) * k; f[p] = (f[p] + q) * k; } }
+      if (!f.step) f.up = 0; T.y += glide(f, 'rise', f.up || 0, 40, dt); f.ox = f.x; f.oz = f.z;
+      T.x += f.x; T.z += f.z; A.add(T);
+    }
+    // The hips sink into a start, a stop or a cut, ride more level than in the recording, and shift from leg to leg at rest
+    const brace = glide(this, 'brace', Math.min(1, Math.hypot(tx, tz) / .26) * .13, 15, dt), level = run * ((hip - .845) * .38 + .02 + this.vary * .008); this.lower(low + (e.ground ? brace + level : 0) + still * .012, (Math.sin(this.breath * .8) * .02 + Math.sin(this.breath * .31) * .014) * still);
+    const knee = V().set(-Math.sin(root.rotation.y), .1, -Math.cos(root.rotation.y)), fl = this.feet[0].A, fr = this.feet[1].A; if (!e.ground) { const k = Math.max(0, Math.min(1, .5 + vy * .12)); fl.y += .12 + k * .2; fr.y += .04 + k * .12; fl.addScaledVector(knee, .1); fr.addScaledVector(knee, -.12 * k); } if (e.slideT > 0) { fl.addScaledVector(knee, .5); fr.addScaledVector(knee, .25); }
+    for (const f of this.feet) { const out = (f.s === 'Left' ? -1 : 1) * .24;
+      // A leg never snaps straight: close to full stretch it gives way softly
+      const top = v1.setFromMatrixPosition(b[f.s + 'UpLeg'].matrixWorld), mid = v2.setFromMatrixPosition(b[f.s + 'Leg'].matrixWorld), end = v3.setFromMatrixPosition(b[f.s + 'Foot'].matrixWorld), full = top.distanceTo(mid) + mid.distanceTo(end), d = top.distanceTo(f.A), free = full * .9, rest = full * .09; if (d > free) f.A.sub(top).multiplyScalar((free + rest * (1 - Math.exp((free - d) / rest))) / d).add(top);
+      reach(b[f.s + 'UpLeg'], b[f.s + 'Leg'], b[f.s + 'Foot'], f.A, v5.set(knee.x + Math.cos(root.rotation.y) * out, knee.y, knee.z - Math.sin(root.rotation.y) * out).clone()); const o = b[f.s + 'Foot']; o.parent.getWorldQuaternion(q2); o.quaternion.copy(q2.invert().multiply(f.q)); o.updateMatrixWorld(true); }
+  }
+  lower(d, side = 0) { const h = this.b.Hips; v1.setFromMatrixPosition(h.matrixWorld); v1.y -= d; v1.x += side * Math.cos(this.root.rotation.y); v1.z -= side * Math.sin(this.root.rotation.y); h.parent.worldToLocal(v1); h.position.copy(v1); h.updateMatrixWorld(true); }
   place(e, dt) {
     this.kick *= Math.exp(-dt * 14); const g = this.gun; if (!g) return; const kick = glide(this, 'jolt', this.kick, 45, dt), d0 = this.draw || 0, drawn = d0 * d0 * (3 - 2 * d0); const s = Math.sin(this.face), c = Math.cos(this.face), cp = Math.cos(this.nod), sp = Math.sin(this.nod), fwd = V().set(-s * cp, sp, -c * cp), right = V().set(c, 0, -s), up = V().crossVectors(right, fwd), small = g.userData.small, re = e.reload > 0 ? 1 : 0; glide(this, 're', re, 13, dt);
     // The gun is carried by the chest, but the arms soak up most of each stride's bounce
@@ -142,7 +177,7 @@ export class Soldier {
   revive() { this.dead = 0; this.limp?.end(); this.limp = this.push = null; this.foot = undefined; this.acc = [0, 0]; this.was = null; this.dip = 0; this.face = undefined; this.carry = null; if (this.gun) this.gun.visible = true; }
   drop(e, dt, time = 0) {
     if (!this.dead) {
-      this.dead = 1; this.fig.rotation.set(0, 0, 0); this.root.rotation.y = (this.face ?? e.yaw) + this.hips; this.root.updateMatrixWorld(true); const p = this.push && time - this.push.time < .5 ? this.push : null;
+      this.dead = 1; this.fig.rotation.set(0, 0, 0); this.fig.position.set(0, 0, 0); this.root.rotation.y = (this.face ?? e.yaw) + this.hips; this.root.updateMatrixWorld(true); const p = this.push && time - this.push.time < .5 ? this.push : null;
       this.limp = new Ragdoll(this.b, { x: e.vx * .7, y: Math.max(-6, Math.min(1, e.vy || 0)), z: e.vz * .7 }, p, aimBone); this.push = null; if (this.gun) this.gun.visible = false;
     } this.limp.update(dt);
   }
