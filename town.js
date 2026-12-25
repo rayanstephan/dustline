@@ -70,18 +70,24 @@ function shadeMap() {
   shade.near.value?.dispose(); const t = shade.near.value = new THREE.DataTexture(out, w, h); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
   if (!shade.grain.value) { const n = 128, d = new Uint8Array(n * n * 4); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = (j * n + i) * 4; d[k] = fbm(i / n, j / n, 4, 5) * 255; d[k + 1] = fbm(i / n + .37, j / n + .61, 9, 4) * 255; d[k + 3] = 255; } const g = shade.grain.value = new THREE.DataTexture(d, n, n); g.wrapS = g.wrapT = THREE.RepeatWrapping; g.magFilter = THREE.LinearFilter; g.minFilter = THREE.LinearMipmapLinearFilter; g.generateMipmaps = true; g.needsUpdate = true; }
 }
-function shaded(m, mixed) {
+function shaded(m, mixed, name, low) {
+  const second = name === 'plaster' ? photo('brick', low) : name === 'paving' ? photo('sand', low) : null;
   m.onBeforeCompile = q => {
-    Object.assign(q.uniforms, glow, { sNear: shade.near, sGrain: shade.grain, sDirt: shade.dirt });
+    Object.assign(q.uniforms, glow, { sNear: shade.near, sGrain: shade.grain, sDirt: shade.dirt }, second && { sSecond: { value: second } });
     q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 sP;varying vec3 sN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nsP=(modelMatrix*vec4(position,1.)).xyz;sN=normal;');
     q.fragmentShader = q.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 sP;varying vec3 sN;uniform sampler2D sNear,sGrain;uniform vec3 sDirt;float sAo,sLow;
+varying vec3 sP;varying vec3 sN;uniform sampler2D sNear,sGrain;uniform vec3 sDirt;float sAo,sLow;${second ? 'uniform sampler2D sSecond;' : ''}
 ${GLOW}`).replace('#include <color_fragment>', `#include <color_fragment>
 { vec3 n=normalize(sN);float wall=1.-abs(n.y);vec2 size=vec2(${M.GW * 2}.,${M.GD * 2}.),at=(sP.xz+n.xz*.55)/size;vec4 q=texture2D(sNear,at);
   vec2 side=abs(n.x)>abs(n.z)?sP.zy:sP.xy;vec2 g=mix(sP.xz,side,step(.5,wall));float a=texture2D(sGrain,g*.021).r,b=texture2D(sGrain,g*.093).g;
   float inside=step(0.,at.x)*step(at.x,1.)*step(0.,at.y)*step(at.y,1.),y=max(0.,sP.y-q.b*4.*inside);
   float tall=smoothstep(.04,.62,q.r)*exp(-y*.22),low=smoothstep(.05,.6,q.g)*exp(-y*1.3),foot=wall*exp(-y*2.1);
   sAo=mix(1.,(1.-.62*tall)*(1.-.5*low)*(1.-.42*foot)*(n.y<-.5?.6:1.),inside);sLow=mix(1.,(1.-.45*low)*(1.-.35*foot),inside);
+  ${name === 'plaster' ? `// Where the plaster has come off, the masonry behind shows, in the shade of the broken edge above it
+  { vec2 u=g*.05+.31,v=g*.27;float th=.7-.1*exp(-y*.55),c=texture2D(sGrain,u).r*.62+texture2D(sGrain,v).g*.38,o=wall*step(-.5,n.y)*inside,off=smoothstep(th,th+.012,c)*o;
+    if(off>0.){ float up=texture2D(sGrain,u+vec2(0.,.0022)).r*.62+texture2D(sGrain,v+vec2(0.,.0119)).g*.38,lip=1.-smoothstep(th-.004,th+.012,up);diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(sSecond,g*.4).rgb*vec3(.84,.76,.66)*(1.-.62*lip),off); }
+    else diffuseColor.rgb*=1.+.16*smoothstep(th-.02,th,c)*o; }` : name === 'paving' ? `// Sand lies in the joints first, then over whole stones, and most of all along the walls
+  { float c=dot(diffuseColor.rgb,vec3(.33)),d=texture2D(sGrain,sP.xz*.013+.2).r+.45*smoothstep(.02,.5,q.r)+.25*(b-.5);float k=smoothstep(.68,.95,d+(.42-c)*.6);diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(sSecond,sP.xz*.4).rgb*vec3(.8,.74,.66),k*.92); }` : name === 'yard' || name === 'concrete' ? `{ float s=texture2D(sGrain,sP.xz*.017+.4).r,t=texture2D(sGrain,sP.xz*.061).g;diffuseColor.rgb*=mix(1.18,.62,smoothstep(.45,.72,s*.7+t*.3)*step(.5,n.y)); }` : ''}
   diffuseColor.rgb*=.8+.42*mix(a,b,.4);
   float run=texture2D(sGrain,vec2(g.x*.31,g.y*.017)).g;diffuseColor.rgb*=1.-wall*inside*.34*smoothstep(.5,.78,run)*smoothstep(.35,.62,a);
   diffuseColor.rgb=mix(diffuseColor.rgb,sDirt*(.55+.5*b),wall*inside*.6*smoothstep(1.25,0.,y+(a-.5)*2.4)); }`).replace('#include <aomap_fragment>', `#include <aomap_fragment>
@@ -90,12 +96,37 @@ else { reflectedLight.indirectDiffuse*=sAo;reflectedLight.indirectSpecular*=sAo;
     // The same photo again, larger and turned, in patches: the eye stops finding the repeats
     if (mixed) q.fragmentShader = q.fragmentShader.replace('#include <map_fragment>', `{ vec2 w=abs(normalize(sN).y)>.5?sP.xz:sP.xy+sP.zy;float k=smoothstep(.42,.58,texture2D(sGrain,w*.037).r);
   diffuseColor*=mix(texture2D(map,vMapUv),texture2D(map,mat2(.52,.19,-.19,.52)*vMapUv+.37),k); }`);
-  }; m.customProgramCacheKey = () => (mixed ? 'mixed' : 'plain') + (m.metalness < .3); return m;
+  }; m.customProgramCacheKey = () => (mixed ? 'mixed' : 'plain') + (second || /yard|concrete/.test(name) ? name : '') + (m.metalness < .3); return m;
+}
+// Steel folded into ribs, worked out for each point of a flat sheet: where the line of sight meets the folds, which way the
+// steel faces there and whether the sun reaches it. It looks like real folds and costs far less than building them.
+function ribbed(m, paint) {
+  const inner = m.onBeforeCompile, key = m.customProgramCacheKey, shift = paint ? 'vec2(rGo*vColor.r,0.)' : 'vec2(rGo*.5,0.)';
+  m.onBeforeCompile = q => {
+    q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 rP;varying vec3 rN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nrP=(modelMatrix*vec4(position,1.)).xyz;rN=normal;');
+    q.fragmentShader = q.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 rP;varying vec3 rN;const float RP=.3,RD=.045;
+float fold(float u){float t=fract(u/RP);return RD*(clamp((t-.32)/.18,0.,1.)-clamp((t-.82)/.18,0.,1.));}`).replace('#include <map_fragment>', `vec3 rF=normalize(rN),rT=vec3(rF.z,0.,-rF.x),rV=normalize(rP-cameraPosition);
+float rU=dot(rP,rT),rGo=0.,rZ=0.,rK=clamp(dot(rV,rT)/max(.05,-dot(rV,rF)),-4.,4.),rW=fwidth(rU)/RP,rNear=1.-smoothstep(.2,.45,rW);
+if(rNear>0.){ float g0=fold(rU),z0=0.;if(g0>0.)for(int i=1;i<=6;i++){ float z=RD*float(i)/6.,g=fold(rU+rK*z)-z;if(g<=0.){ rZ=mix(z0,z,g0/max(1e-5,g0-g));break; } z0=z;g0=g;rZ=z; } rGo=rK*rZ; }
+float rH=rU+rGo,rE=max(.004,rW*RP*.6),rTilt=(fold(rH+rE)-fold(rH-rE))/(2.*rE)*rNear*smoothstep(0.,.008,rZ),rSun=1.;
+${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', `textureGrad( map, vMapUv+${shift}, dFdx( vMapUv ), dFdy( vMapUv ) )`)}`)
+      .replace('#include <color_fragment>', `${paint ? '' : '#include <color_fragment>\n'}diffuseColor.rgb*=mix(.88,mix(1.,.76,rZ/RD),rNear);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+normal=normalize(normal+normalize((viewMatrix*vec4(rT,0.)).xyz)*rTilt);
+#if NUM_DIR_LIGHTS > 0
+{ vec3 l=inverseTransformDirection(directionalLights[0].direction,viewMatrix);float n=dot(l,rF);if(n>.02&&rZ>.004){ float k=clamp(dot(l,rT)/n,-5.,5.);for(int i=1;i<=4;i++){ float up=rZ*float(i)/4.4;rSun=min(rSun,1.-smoothstep(0.,.016,rZ-up-fold(rH+k*up))); } } rSun=mix(.85,rSun,rNear); }
+#endif`).replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse*=rSun;reflectedLight.directSpecular*=rSun;\n#include <aomap_fragment>');
+    inner(q);
+  }; m.customProgramCacheKey = () => key.call(m) + (paint ? 'ribs-paint' : 'ribs'); return m;
 }
 const made = {};
 function material(name, low) {
   const key = name + (low ? '-low' : ''); if (made[key]) return made[key];
   if (name === 'dark') return made[key] = new THREE.MeshStandardMaterial({ color: 0x1b1713, roughness: .35, vertexColors: true });
+  if (name === 'glass') return made[key] = new THREE.MeshStandardMaterial({ color: 0x2a3236, roughness: .1, metalness: .1, vertexColors: true });
+  if (name === 'folds') { const m = shaded(new THREE.MeshStandardMaterial({ map: photo('metal', low), normalMap: photo('metal', low, true), vertexColors: true, roughness: .62, metalness: .3 }), false, 'folds', low); m.normalScale.setScalar(PHOTOS.metal.bump); m.userData.tone = PHOTOS.metal.tone; return made[key] = ribbed(m); }
+  if (name === 'marks') return made[key] = ribbed(lit(new THREE.MeshStandardMaterial({ map: markings(), transparent: true, depthWrite: false, roughness: .8, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1 })), true);
   if (name === 'leaf') return made[key] = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, envMapIntensity: .45, side: THREE.DoubleSide, vertexColors: true });
   if (name === 'grass') {
     const t = new THREE.Texture(); t.colorSpace = THREE.SRGBColorSpace; const m = made[key] = lit(new THREE.MeshStandardMaterial({ map: t, alphaTest: .42, side: THREE.DoubleSide, roughness: 1, vertexColors: true })); m.visible = false; const glowing = m.onBeforeCompile;
@@ -104,7 +135,7 @@ function material(name, low) {
   }
   const o = PHOTOS[name], extra = { ribs: { roughness: .6, metalness: .25 }, metal: { roughness: .6, metalness: .35 }, cloth: { side: THREE.DoubleSide }, brick: { alphaMap: name === 'brick' ? torn() : null, alphaTest: .5, polygonOffset: true, polygonOffsetFactor: -1 } }[name];
   const m = new THREE.MeshStandardMaterial({ map: photo(name, low), normalMap: photo(name, low, true), vertexColors: true, roughness: .93, metalness: 0, ...extra }); m.normalScale.setScalar(o.bump); m.userData.tone = o.tone;
-  return made[key] = name === 'cloth' ? lit(m) : shaded(m, o.mixed && (!low || o.ground));
+  return made[key] = name === 'cloth' ? lit(m) : shaded(m, o.mixed && (!low || o.ground), name, low);
 }
 
 // ---------- geometry is gathered per material, then merged into a handful of draw calls ----------
@@ -121,7 +152,9 @@ function pour(scene, look) {
   for (const [k, list] of Object.entries(bins)) {
     const parts = {}, heavy = list.reduce((n, g) => n + g.attributes.position.count, 0) > 12000;
     for (const g of list) { const p = g.attributes.position, cell = (v, size, n) => Math.max(0, Math.min(n - 1, Math.floor(v / size * n))); (parts[heavy ? cell(p.getX(0), M.GW * 2, 3) + 3 * cell(p.getZ(0), M.GD * 2, 2) : 0] ||= []).push(g); }
-    for (const part of Object.values(parts)) { const m = new THREE.Mesh(mergeGeometries(part), look(k)); m.castShadow = k !== 'grass'; m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); } delete bins[k];
+    // Whatever stands on the ground reaches a little way into it, or a thin line of sunlight shows underneath
+    for (const g of list) { const p = g.attributes.position; g.computeBoundingBox(); if (g.boundingBox.max.y - g.boundingBox.min.y > .1) for (let i = 0; i < p.count; i++) if (Math.abs(p.getY(i)) < .045) p.setY(i, -.2); }
+    for (const part of Object.values(parts)) { const m = new THREE.Mesh(mergeGeometries(part), look(k)); m.castShadow = k !== 'grass' && k !== 'marks'; m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); } delete bins[k];
   }
 }
 function box(w, h, d, tile = 4, turn = false) {              // texture coordinates in metres
@@ -175,11 +208,11 @@ function facade(cx, cz, w, d, h, tint) {
       const r = rand(); if (r < .55) doors.push([x, z, 2.3]);
       if (r < .4) {
         for (const s of [-1, 1]) put('stone', box(.24, 2.5, .24, 2), s * .74, 1.25, .06, '#e6dccb'); put('stone', box(1.8, .3, .28, 2), 0, 2.56, .07, '#e6dccb'); put('stone', box(1.76, .12, .5, 2), 0, .06, .25, '#d8ccb8'); put('wood', box(1.3, 2.4, .03), 0, 1.2, .01, '#2a2018');
-        if (rand() < .3) set('large_castle_door-0', 0, .1, .07, one(['#ffffff', '#e8dccb', '#d9c9b4']), 0, [.64, .79, .6]); else { const n = one([5, 9, 10, 11]); for (const s of [-1, 1]) { set(board(n, .6, 2.3, .06), s * .31, 1.27, .07, '#ffffff'); for (const e of [.55, 1.95]) set(board(n, .56, .13, .03), s * .31, e, .115, '#c8c8c8'); put('metal', new THREE.TorusGeometry(.055, .012, 6, 14), s * .08, 1.15, .13, '#5a5148'); } }
+        if (rand() < .3) set('large_castle_door-0', 0, .1, .07, one(['#ffffff', '#e8dccb', '#d9c9b4']), 0, [.64, .79, .6]), put('wood', box(1.28, .5, .04, 1.5), 0, .36, .04, '#6b5340'), put('wood', box(1.28, .5, .04, 1.5), 0, 2.2, .04, '#6b5340'); else { const n = one([5, 9, 10, 11]); for (const s of [-1, 1]) { set(board(n, .6, 2.3, .06), s * .31, 1.27, .07, '#ffffff'); for (const e of [.55, 1.95]) set(board(n, .56, .13, .03), s * .31, e, .115, '#c8c8c8'); put('metal', new THREE.TorusGeometry(.055, .012, 6, 14), s * .08, 1.15, .13, '#5a5148'); } }
         if (rand() < .6) set('industrial_wall_lamp-0', 0, 2.78, .1, '#ffffff', 0, .9);
       }
       else if (r < .55) { put('cloth', drape(1.5, 2, .035, RUGS[Math.floor(rand() * 3)]), 0, 1.7, .01, '#ffffff'); put('wood', box(1.7, .06, .06, 1), 0, 2.72, .06, '#7a5230'); }
-      else if (r > .84) put('brick', new THREE.PlaneGeometry(rr(1.6, 2.6), rr(1.1, 1.9)), rr(-.6, .6), rr(1.2, 2.2), .012);
+      
       else if (r < .68) { put('dark', box(.7, .8, .05), 0, 1.75, .01); for (const o of [-.21, 0, .21]) put('metal', new THREE.CylinderGeometry(.017, .017, .8, 6), o, 1.75, .06, '#554a3c'); put('stone', box(.95, .1, .2), 0, 1.3, .06); }
     }
     if (h >= 5) for (let t = -len / 2 + .8; t < len / 2 - .4; t += 1.35) { const [x, z] = at(t); if (openAt(x + nx, z + nz)) add('wood', new THREE.CylinderGeometry(.085, .085, .7, 8), x + nx * .25, h - .62, z + nz * .25, '#8d6a44', ry, Math.PI / 2); }
@@ -269,7 +302,7 @@ function placeScans(scene, low, stale) {
 
 function cover([cx, cz, w, d, h, kind]) {
   const x = (cx + w / 2) * 2, z = (cz + d / 2) * 2, W = w * 2, D = d * 2;
-  if (kind === 'rock') { for (let i = 0; i < w; i++) { const bx = cx * 2 + 1 + i * 2; put('namaqualand_boulder_03-0', bx, -.08, z, Math.PI / 2 * Math.floor(roll() * 4) + among(-.15, .15), [.8, (h + .15) / 1.45 * among(.96, 1.06), .68], one(['#ffe9dc', '#f0d6c6']), 0, 0, () => boulder(bx, h * .38, z, 1.18, '#c99a80', h * .62, 3)); } put('namaqualand_boulder_05-0', x + .8, -.06, z + .75, among(0, 6), among(.5, .8), '#e8c4ac'); put('namaqualand_boulder_02-0', x - .5, -.1, z - .55, among(0, 6), .55, '#f0d2be'); }
+  if (kind === 'rock') { for (let i = 0; i < w; i++) { const bx = cx * 2 + 1 + i * 2; put('namaqualand_boulder_03-0', bx, -.08, z, Math.PI / 2 * Math.floor(roll() * 4) + among(-.15, .15), [.8, (h + .15) / 1.45 * among(.96, 1.06), .68], one(['#f2e9e0', '#e4d8cc']), 0, 0, () => boulder(bx, h * .38, z, 1.18, '#c99a80', h * .62, 3)); } put('namaqualand_boulder_05-0', x + .8, -.06, z + .75, among(0, 6), among(.5, .8), '#e8c4ac'); put('namaqualand_boulder_02-0', x - .5, -.1, z - .55, among(0, 6), .55, '#f0d2be'); }
   if (kind === 'barrier') { const long = W > D, L = Math.max(W, D), n = L / 2; for (const row of [-.6, .6]) for (let k = 0; k < n; k++) { const q = -L / 2 + 1 + k * 2, bx = long ? x + q : x + row, bz = long ? z + row : z + q; put('concrete_road_barrier_02-0', bx, 0, bz, (long ? 0 : Math.PI / 2) + (row > 0 ? Math.PI : 0) + among(-.02, .02), [1.25, .98, 1.5], '#ffffff', 0, 0, () => plainBarrier(bx, bz, long)); } }
   if (kind === 'crate') { const s = 1.78; crate(x, 0, z, s, rr(-.06, .06)); if (h > 2) crate(x + .1, s, z - .1, .92, rr(-.4, .4)); else if (roll() < .55) put('old_military_crate-' + (roll() < .4 ? 1 : 0), x + among(-.3, .3), s, z + among(-.3, .3), among(-.5, .5)); else put('cardboard_box_01-0', x + among(-.4, .4), s, z + among(-.4, .4), among(0, 6), 1.1); }
   if (kind === 'barrel') { for (let i = 0; i < w * 2; i++) for (let j = 0; j < 2; j++) if (i + j < 3 || roll() < .5) { const bx = cx * 2 + .52 + i * .94 + among(-.03, .03), bz = cz * 2 + .52 + j * .94 + among(-.03, .03), blue = roll() < .5; put(blue ? 'barrel_03-0' : 'Barrel_01-0', bx, 0, bz, among(0, 6), blue ? h / .93 : h / .9, blue ? one(['#ffffff', '#c9d0b0', '#ffffff']) : one(['#ffffff', '#e8d8c8']), 0, 0, () => plainBarrel(bx, bz, h, '#4f7f8c')); } }
@@ -286,18 +319,34 @@ function cover([cx, cz, w, d, h, kind]) {
 
 // ---------- other building kinds ----------
 const PAINT = ['#b5482f', '#2f6f8f', '#c9962f', '#4c7a53'];
-function container(x, z, W, D, y, h, c) {
-  const tint = PAINT[c % 4], long = W >= D; add('ribs', box(W - .08, h - .12, D - .08, 2.4), x, y + h / 2, z, tint); for (const a of [-1, 1]) for (const b of [-1, 1]) add('metal', box(.14, h, .14, 1), x + a * (W / 2 - .07), y + h / 2, z + b * (D / 2 - .07), tint);
+// A flat sheet standing upright and facing forward, for steel that `ribbed` folds while drawing. `fit` places a picture over the whole sheet.
+function sheet(w, h, fit = null) {
+  const g = new THREE.PlaneGeometry(w, h), uv = g.attributes.uv, off = rand(); for (let i = 0; i < 4; i++) uv.setXY(i, fit ? fit[0] + uv.getX(i) * fit[2] : off + uv.getX(i) * w / 2, fit ? fit[1] + uv.getY(i) * fit[3] : uv.getY(i) * h / 2);
+  if (fit) g.setAttribute('color', new THREE.Float32BufferAttribute([0, 1, 2, 3].flatMap(() => [fit[2] / w, 1, 1]), 3)); return g;
+}
+// What is painted on containers: a shipping line (all made up), a number, and rust that has run down from scrapes
+function markings() {
+  const c = document.createElement('canvas'); c.width = c.height = 1024; const g = c.getContext('2d'); let s = 99; const R = () => (s = s * 48271 % 2147483647) / 2147483647;
+  ['OSTREN', 'VALMORA', 'KESTRA', 'DUNMARR'].forEach((name, k) => { g.save(); g.translate(0, k * 256); g.fillStyle = 'rgba(238,236,226,.86)'; g.textBaseline = 'top'; g.font = 'bold 92px Arial, Helvetica, sans-serif'; [...name].reduce((x, l) => { g.fillText(l, x, 34); return x + g.measureText(l).width + 9; }, 40); g.font = 'bold 30px Arial, Helvetica, sans-serif'; const id = `${name.slice(0, 3)}U ${100000 + Math.floor(R() * 899999)} ${Math.floor(R() * 9)}`; g.fillText(id, 730, 26); g.fillText('22G1', 730, 62); g.font = '17px Arial, Helvetica, sans-serif'; ['MAX GROSS   30480 KG', 'TARE              2220 KG', 'NET             28260 KG', 'CU CAP          33.2 CBM'].forEach((t, i) => g.fillText(t, 730, 108 + i * 22));
+    g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 260; i++) { g.globalAlpha = R() * .8; g.fillRect(R() * 1024, R() * 256, 1 + R() * 26, 1 + R() * 2.5); } g.globalCompositeOperation = 'source-over';
+    for (let i = 0; i < 24; i++) { const x = R() * 1010, y = R() ** 2 * 190, w = 2 + R() * 9, l = 30 + R() * 150, q = g.createLinearGradient(0, y, 0, y + l); q.addColorStop(0, `rgba(96,46,22,${.35 + R() * .5})`); q.addColorStop(1, 'rgba(96,46,22,0)'); g.globalAlpha = 1; g.fillStyle = q; g.fillRect(x, y, w, Math.min(l, 254 - y)); g.fillStyle = 'rgba(70,34,18,.7)'; g.beginPath(); g.ellipse(x + w / 2, y, w * .6 + R() * 5, 1 + R() * 2, 0, 0, 7); g.fill(); } g.restore(); });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+const faded = (hex, k) => { const c = new THREE.Color(hex), l = c.r * .3 + c.g * .5 + c.b * .2; return c.lerp(new THREE.Color(l + .12, l + .11, l + .09), k); };
+function container(x, z, W, D, y, h, c, far = false) {
+  const tint = far ? PAINT[c % 4] : faded(PAINT[c % 4], .12 + rand() * .3), long = W >= D; if (far) add('ribs', box(W - .08, h - .12, D - .08, 2.4), x, y + h / 2, z, tint); else {
+    add('metal', box(W - .1, .04, D - .1, 2), x, y + h - .06, z, tint); for (const [nx, nz, len, out] of [[0, 1, W, D / 2], [0, -1, W, D / 2], [1, 0, D, W / 2], [-1, 0, D, W / 2]]) { const ry = Math.atan2(nx, nz), at = q => [x + nx * (out - q), y + h / 2, z + nz * (out - q)]; add('folds', sheet(len - .24, h - .26), ...at(.02), tint, ry); { const q = at(.05); add('concrete', box(nx ? .092 : len - .2, .012, nx ? len - .2 : .092, 1), q[0], y + .142, q[2], '#5a4a3a'); }   // dirt that gathers on the bottom rail
+    if ((len === Math.max(W, D)) && len > 3) add('marks', sheet(len - .24, h - .26, [0, c % 4 / 4, 1, .25]), ...at(.014), '#ffffff', ry); }
+  } for (const a of [-1, 1]) for (const b of [-1, 1]) add('metal', box(.14, h, .14, 1), x + a * (W / 2 - .07), y + h / 2, z + b * (D / 2 - .07), tint);
   for (const q of [.07, h - .07]) { for (const b of [-1, 1]) { add('metal', box(W, .14, .1, 2), x, y + q, z + b * (D / 2 - .05), tint); add('metal', box(.1, .14, D, 2), x + b * (W / 2 - .05), y + q, z, tint); } }
-  for (const s of [-.55, -.2, .2, .55]) add('metal', new THREE.CylinderGeometry(.022, .022, h - .3, 6), long ? x + W / 2 + .02 : x + s, y + h / 2, long ? z + s : z + D / 2 + .02, '#c9ccc8');
-  add('concrete', box(long ? 1.5 : .02, .5, long ? .02 : 1.5, 3), long ? x : x + W / 2, y + h * .68, long ? z + D / 2 : z, '#f2efe4');
+  for (const s of [-.55, -.2, .2, .55]) add('metal', new THREE.CylinderGeometry(.022, .022, h - .3, 6), long ? x + W / 2 + .02 : x + s, y + h / 2, long ? z + s : z + D / 2 + .02, '#' + new THREE.Color(tint).multiplyScalar(.7).getHexString());
 }
 function shed(x, z, W, D, h, c) {
-  const tint = ['#9fb0b3', '#8a9a86', '#b3a488'][c % 3]; add('ribs', box(W, h, D, 3), x, h / 2, z, tint); add('concrete', box(W + .12, 1, D + .12, 3), x, .5, z, '#c9c5b8'); add('metal', box(W + .3, .3, D + .3, 2), x, h, z, '#5d686a'); add('concrete', box(W - .2, .1, D - .2, 4), x, h + .16, z, '#8f8d85');
-  for (const [nx, nz, len, fx, fz] of [[0, 1, W, x, z + D / 2], [0, -1, W, x, z - D / 2], [1, 0, D, x + W / 2, z], [-1, 0, D, x - W / 2, z]]) { const ry = Math.atan2(nx, nz), n = Math.max(1, Math.floor(len / 5)); for (let k = 0; k < n; k++) { const t = -len / 2 + (k + .5) * len / n, px = fx + nz * t, pz = fz - nx * t; if (!openAt(px + nx, pz + nz)) continue; const o = q => [px + nx * q, pz + nz * q]; add('dark', box(2.4, .8, .06), o(.02)[0], h - 1.1, o(.02)[1], '#ffffff', ry); for (const m of [-.8, 0, .8]) add('metal', box(.06, .84, .06, 1), o(.06)[0] + nz * m, h - 1.1, o(.06)[1] - nx * m, '#c8ccc6', ry); if (rand() < .5) { const [a, b] = o(.05); const c = PAINT[k % 4], tone = ['#a05a4a', '#5f8296', '#b0985c', '#6d8a72', '#b9b9b4'][(k + Math.floor(rand() * 5)) % 5]; for (const s of [-1, 0, 1]) put('rollershutter_door-0', a + nz * s * 1.02 + nx * .1, 0, b - nx * s * 1.02 + nz * .1, ry, [.945, 1.3, .8], tone, 0, 0, s ? null : () => add('ribs', box(3, 3, .1, 1.4, true), a, 1.5, b, c, ry)); } else { const [a, b] = o(.2); add('metal', new THREE.CylinderGeometry(.09, .09, h - .4, 8), a, h / 2, b, '#707a78'); } } }
+  const tint = ['#9fb0b3', '#8a9a86', '#b3a488'][c % 3]; for (const [nx, nz, len, out] of [[0, 1, W, D / 2], [0, -1, W, D / 2], [1, 0, D, W / 2], [-1, 0, D, W / 2]]) add('folds', sheet(len, h - 1), x + nx * out, h / 2 + .5, z + nz * out, tint, Math.atan2(nx, nz)); add('concrete', box(W + .12, 1, D + .12, 3), x, .5, z, '#c9c5b8'); add('metal', box(W + .3, .3, D + .3, 2), x, h, z, '#5d686a'); add('concrete', box(W - .2, .1, D - .2, 4), x, h + .16, z, '#8f8d85');
+  for (const [nx, nz, len, fx, fz] of [[0, 1, W, x, z + D / 2], [0, -1, W, x, z - D / 2], [1, 0, D, x + W / 2, z], [-1, 0, D, x - W / 2, z]]) { const ry = Math.atan2(nx, nz), n = Math.max(1, Math.floor(len / 5)); for (let k = 0; k < n; k++) { const t = -len / 2 + (k + .5) * len / n, px = fx + nz * t, pz = fz - nx * t; if (!openAt(px + nx, pz + nz)) continue; const o = q => [px + nx * q, pz + nz * q]; add('glass', box(2.4, .8, .04), o(.02)[0], h - 1.1, o(.02)[1], ['#ffffff', '#c8d4d0', '#9aa4a0'][k % 3], ry); for (const m of [-1.2, -.4, .4, 1.2]) add('metal', box(.07, .94, .12, 1), o(.06)[0] + nz * m, h - 1.1, o(.06)[1] - nx * m, '#a9ada6', ry); for (const v of [-.44, .44]) add('metal', box(2.6, .07, v < 0 ? .2 : .14, 1), o(.07)[0], h - 1.1 + v, o(.07)[1], '#a9ada6', ry); if (rand() < .5) { const [a, b] = o(.05); const c = PAINT[k % 4], tone = ['#a05a4a', '#5f8296', '#b0985c', '#6d8a72', '#b9b9b4'][(k + Math.floor(rand() * 5)) % 5]; for (const s of [-1, 0, 1]) put('rollershutter_door-0', a + nz * s * 1.02 + nx * .1, 0, b - nx * s * 1.02 + nz * .1, ry, [.945, 1.3, .8], tone, 0, 0, s ? null : () => add('ribs', box(3, 3, .1, 1.4, true), a, 1.5, b, c, ry)); } else { const [a, b] = o(.2); add('metal', new THREE.CylinderGeometry(.09, .09, h - .4, 8), a, h / 2, b, '#707a78'); } } }
 }
 function rampart(x, z, W, D, h, c) {
-  const tint = ['#dcbba4', '#d0ab92'][c % 2]; add('blocks', box(W, h, D, 2.6), x, h / 2, z, tint); add('stone', box(W + .24, .3, D + .24, 2.6), x, h - .75, z, tint); add('blocks', box(W + .16, .7, D + .16, 2.6), x, .35, z, '#c09a82');
+  const tint = ['#cfc3b6', '#c2b4a5'][c % 2]; add('blocks', box(W, h, D, 2.6), x, h / 2, z, tint); add('stone', box(W + .24, .3, D + .24, 2.6), x, h - .75, z, tint); add('blocks', box(W + .16, .7, D + .16, 2.6), x, .35, z, '#b3a290');
   if (h > 4) { const m = (px, pz) => add('stone', box(.72, .75, .72, 2), px, h + .37, pz, tint); for (let t = -W / 2 + .36; t <= W / 2 - .3; t += 1.32) for (const s of [-1, 1]) m(x + t, z + s * (D / 2 - .36)); for (let t = -D / 2 + 1.68; t <= D / 2 - 1; t += 1.32) for (const s of [-1, 1]) m(x + s * (W / 2 - .36), z + t); }
   for (const [nx, nz, len, fx, fz] of [[0, 1, W, x, z + D / 2], [0, -1, W, x, z - D / 2], [1, 0, D, x + W / 2, z], [-1, 0, D, x - W / 2, z]]) for (let t = -len / 2 + 3; t < len / 2 - 1; t += 6) { const px = fx + nz * t, pz = fz - nx * t; if (!openAt(px + nx, pz + nz)) continue; const ry = Math.atan2(nx, nz); if (rand() < .5) add('dark', box(.24, 1.1, .05), px + nx * .01, Math.min(h - 1.4, 2.9), pz + nz * .01, '#ffffff', ry); else { add('cloth', drape(1.1, 1.9, .06, rand() < .4 ? RUGS[0] : null), px + nx * .02, Math.min(h - 1.3, 2.7), pz + nz * .02, ['#8c3a2c', '#c2935a'][Math.floor(rand() * 2)], ry); add('wood', box(1.4, .07, .07, 1), px + nx * .07, Math.min(h - 1.3, 2.7) + .98, pz + nz * .07, '#6b452a', ry); } }
 }
@@ -305,8 +354,8 @@ const boulder = (x, y, z, r, tint, sy = 1, fine = 2) => { let g = new THREE.Icos
 const plainCliff = (x, z, W, D, h, along, len, out) => { add('rock', box(W, h, D, 7), x, h / 2, z, '#c99a80'); for (let t = -len / 2; t <= len / 2; t += 2.6) for (const [y, r] of [[1.2, 2.2], [4.4, 2.9], [7.6, 3.4]]) { const o = out * (r * 1.02 - .95 + rr(0, .5)); boulder(along ? x + t + rr(-.6, .6) : x + o, y, along ? z + o : z + t + rr(-.6, .6), r, ['#c99a80', '#bc8a70', '#d3a78c'][Math.floor(rand() * 3)], 1.05); } };
 function cliff(x, z, W, D, h) {
   const along = W > D, len = along ? W : D, out = along ? Math.sign(z - 32) : Math.sign(x - 42), n = Math.ceil(len / 15); put(new THREE.BufferGeometry(), 0, 0, 0, 0, 1, '#ffffff', 0, 0, () => plainCliff(x, z, W, D, h, along, len, out)); wanted.at(-1)[0] = 'none';
-  add('rock', box(W, 6, D, 7), along ? x : x + out * 1.7, 2.6, along ? z + out * 1.7 : z, '#a87c64');
-  for (let k = 0; k < n; k++) for (const up of [0, 1]) { const t = -len / 2 + (k + .5 + up * .4) * len / n, o = out * (2.35 + up * 3.4); put('=namaqualand_cliff_02-0', along ? x + t : x + o, up ? 5.4 : -.7, along ? z + o : z + t, along ? (out > 0 ? Math.PI : 0) : (out > 0 ? -Math.PI / 2 : Math.PI / 2), [(k + up) % 2 ? .95 : 1.02, up ? 1.05 : 1.3, 1.05], ['#d3a78c', '#c99a80', '#d8b096'][(k + up) % 3]); }
+  add('rock', box(W, 6, D, 7), along ? x : x + out * 1.7, 2.6, along ? z + out * 1.7 : z, '#a08c7e');
+  for (let k = 0; k < n; k++) for (const up of [0, 1]) { const t = -len / 2 + (k + .5 + up * .4) * len / n, o = out * (2.35 + up * 3.4); put('=namaqualand_cliff_02-0', along ? x + t : x + o, up ? 5.4 : -.7, along ? z + o : z + t, along ? (out > 0 ? Math.PI : 0) : (out > 0 ? -Math.PI / 2 : Math.PI / 2), [(k + up) % 2 ? .95 : 1.02, up ? 1.05 : 1.3, 1.05], ['#cbb6a6', '#c0aa9a', '#d2c0b2'][(k + up) % 3]); }
 }
 
 // A photo of a real sky, turned so that its sun sits where the light comes from. It melts into the haze at the
@@ -325,20 +374,21 @@ vec3 c=texture2D(map,vec2(sun.x-(atan(n.x,n.z)-at)*.159155,clamp(h,.004,.998))).
 
 const NEAR = 18;                     // where the haze in the air starts, in metres
 const THEMES = {
-  town: { open: [1.5, 1.45, 1.5], sunUp: 43, sunAt: 38, photo: [.595, 2.7], haze: 3.2, blue: 1.1, fog: 0xdccfb6, far: 420, light: 0xfff0d8, power: 5.2, sky: 1, ground: ['sand', '#e9e6e2'], floor: ['paving', '#dcdad6'], tint: PLASTER, dirt: '#b08a58', dust: [.86, .7, .47] },
-  port: { open: [1.4, 1.5, 1.6], sunUp: 34, sunAt: -40, photo: [.602, 1.9], haze: 7, blue: 1.6, fog: 0xc3d0d4, far: 380, light: 0xfff4e6, power: 4.6, sky: 1, ground: ['yard', '#c9c8c0'], floor: ['concrete', '#a9aba6'], tint: PLASTER, dirt: '#6f6c62', dust: [.78, .83, .85] },
-  fort: { open: [1.7, 1.3, 1.1], sunUp: 36, sunAt: 58, photo: [.625, 1.9], haze: 5, blue: 2.4, fog: 0xd8ab8c, far: 400, light: 0xffe4c2, power: 5.4, sky: 1, ground: ['sand', '#dccabb'], floor: ['paving', '#d6cabf'], tint: ['#d8c4b2', '#cbb4a0', '#dfd0c0'], dirt: '#97755e', dust: [.8, .47, .3] },
+  town: { expose: 0.57, open: [1.5, 1.45, 1.5], sunUp: 43, sunAt: 38, photo: [.595, 2.7], haze: 3.2, blue: 1.1, fog: 0xdccfb6, far: 420, light: 0xfff0d8, power: 5.2, sky: 1, ground: ['sand', '#e9e6e2'], floor: ['paving', '#dcdad6'], tint: PLASTER, dirt: '#b08a58', dust: [.86, .7, .47] },
+  port: { expose: 0.74, open: [1.4, 1.5, 1.6], sunUp: 34, sunAt: -40, photo: [.602, 1.9], haze: 7, blue: 1.6, fog: 0xc3d0d4, far: 380, light: 0xfff4e6, power: 4.6, sky: 1, ground: ['yard', '#c9c8c0'], floor: ['concrete', '#a9aba6'], tint: PLASTER, dirt: '#6f6c62', dust: [.78, .83, .85] },
+  fort: { expose: 0.58, open: [1.7, 1.3, 1.1], sunUp: 36, sunAt: 58, photo: [.625, 1.9], haze: 5, blue: 2.4, fog: 0xd6b9a2, far: 400, light: 0xffeed8, power: 5.4, sky: 1, ground: ['sand', '#d6ccc2'], floor: ['paving', '#d2ccc4'], tint: ['#c9c2ba', '#bdb3a8', '#d2ccc4'], dirt: '#93806c', dust: [.8, .47, .3] },
 };
 export function buildTown(root, renderer, low) {
   seed = 7; dice = 4321; wanted.length = doors.length = 0; let gone = false; const scene = new THREE.Group(), th = THEMES[M.MAP.theme], kind = M.MAP.theme; setGlow(kind, th); root.add(scene); shadeMap(); shade.dirt.value.set(th.dirt);
   const LX = M.GW * 2, LZ = M.GD * 2;
   // Sky and light
+  renderer.toneMappingExposure = th.expose;
   root.fog = new THREE.Fog(th.fog, NEAR, th.far);
   const sky = new Sky(), dir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - th.sunUp), THREE.MathUtils.degToRad(th.sunAt)), u = sky.material.uniforms; sky.scale.setScalar(900); u.turbidity.value = th.haze; u.rayleigh.value = th.blue; u.mieCoefficient.value = .004; u.mieDirectionalG.value = .8; u.sunPosition.value.copy(dir);
   const es = new THREE.Scene(); es.add(sky); const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 24), new THREE.MeshBasicMaterial({ color: 0x9a7b54 })); ground.rotation.x = -Math.PI / 2; ground.position.y = -3; es.add(ground);
   const pm = new THREE.PMREMGenerator(renderer); const env = pm.fromScene(es, 0, .1, 1000); root.environment = env.texture; pm.dispose(); scene.add(sky); clouds(scene, sky, kind, th, root);
   const sun = new THREE.DirectionalLight(th.light, th.power); sun.position.set(LX / 2 + dir.x * 90, dir.y * 90, LZ / 2 + dir.z * 90); sun.target.position.set(LX / 2, 0, LZ / 2); scene.add(sun, sun.target);
-  sun.castShadow = true; sun.shadow.mapSize.setScalar(low ? 2048 : 4096); sun.shadow.bias = -.0004; sun.shadow.normalBias = .05; Object.assign(sun.shadow.camera, { left: -54, right: 54, top: 46, bottom: -46, near: 20, far: 170 });
+  sun.castShadow = true; sun.shadow.mapSize.setScalar(low ? 2048 : 4096); sun.shadow.bias = -.00008; sun.shadow.normalBias = .04; Object.assign(sun.shadow.camera, { left: -54, right: 54, top: 46, bottom: -46, near: 20, far: 170 });
 
   // Ground: sand everywhere, worn paving in the spawn squares and the middle
   const flat = (w, d, tile) => { const g = new THREE.PlaneGeometry(w, d), uv = g.attributes.uv; for (let i = 0; i < 4; i++) uv.setXY(i, uv.getX(i) * w / tile, uv.getY(i) * d / tile); return g; };
@@ -368,11 +418,11 @@ export function buildTown(root, renderer, low) {
   if (kind === 'port') {
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(700, 300), new THREE.MeshStandardMaterial({ color: 0x2f5963, roughness: .18, metalness: .1 })); sea.rotation.x = -Math.PI / 2; sea.position.set(LX / 2, .02, -164); scene.add(sea);
     for (const cx of [4, 46, 84]) { const c = '#b9713a', z = -12, rod = (x0, y0, z0, x1, y1, z1, t, col) => { const d = V(x1 - x0, y1 - y0, z1 - z0), g = box(t, d.length(), t, 1); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d.normalize())); add('metal', g, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, col); }; for (const b of [-6, 6]) { rod(cx - 5, 13, z + b, cx + 5, 25, z + b, .4, c); rod(cx + 5, 13, z + b, cx - 5, 25, z + b, .4, c); } for (const a of [-5, 5]) { rod(cx + a, 9, z - 6, cx + a, 9, z + 6, .7, c); rod(cx + a, 9, z - 6, cx + a, 25, z + 6, .35, c); } for (const a of [-2.9, 2.9]) for (const y of [28.1, 28.7]) rod(cx + a, y, z - 41, cx + a, y, z + 17, .07, '#d8d2c0'); for (let q = -41; q <= 17; q += 2.9) for (const a of [-2.9, 2.9]) rod(cx + a, 27.4, z + q, cx + a, 28.7, z + q, .06, '#d8d2c0'); for (let q = -40; q < 16; q += 4) rod(cx - 2, 27, z + q, cx + 2, 27, z + q + 4, .25, c); for (const a of [-5, 5]) for (const b of [-6, 6]) add('concrete', box(.9, 26, .9, 2), cx + a, 13, z + b, c); for (const b of [-6, 6]) add('concrete', box(11, 1, 1, 2), cx, 25.5, z + b, c); for (const a of [-2, 2]) add('concrete', box(.8, 1.1, 58, 2), cx + a, 27, z - 12, c); add('concrete', box(5, 3, 4, 2), cx, 24, z + 4, '#e8e4d6'); add('concrete', box(.6, 13, .6, 2), cx, 33, z, c); for (const s of [-1, 1]) add('concrete', box(.14, .14, 32, 1), cx, 33, z - s * 14, '#444', 0, s * .42); }
-    add('metal', box(110, 11, 18, 5), LX / 2 + 10, 3, -52, '#7a2f28'); add('metal', box(110, 1, 18.4, 5), LX / 2 + 10, 8.4, -52, '#e6e2d6'); add('concrete', box(9, 16, 16, 4), LX / 2 + 56, 16, -52, '#e6e2d6'); for (let i = 0; i < 14; i++) for (let j = 0; j < 4; j++) if (rand() < .85) container(LX / 2 - 38 + i * 6.3, -52, 6, 12, 9 + j * 2.6, 2.6, Math.floor(rand() * 4));
-    for (let k = 0; k < 60; k++) { const s = k % 3, x = s === 0 ? rr(-46, -8) : s === 1 ? rr(LX + 8, LX + 46) : rr(-20, LX + 20), z = s === 2 ? rr(LZ + 8, LZ + 44) : rr(-2, LZ + 20); for (let j = 0; j < 1 + rand() * 4; j++) container(x, z, 6, 2.4, j * 2.6, 2.6, Math.floor(rand() * 4)); }
+    add('metal', box(110, 11, 18, 5), LX / 2 + 10, 3, -52, '#7a2f28'); add('metal', box(110, 1, 18.4, 5), LX / 2 + 10, 8.4, -52, '#e6e2d6'); add('concrete', box(9, 16, 16, 4), LX / 2 + 56, 16, -52, '#e6e2d6'); for (let i = 0; i < 14; i++) for (let j = 0; j < 4; j++) if (rand() < .85) container(LX / 2 - 38 + i * 6.3, -52, 6, 12, 9 + j * 2.6, 2.6, Math.floor(rand() * 4), true);
+    for (let k = 0; k < 60; k++) { const s = k % 3, x = s === 0 ? rr(-46, -8) : s === 1 ? rr(LX + 8, LX + 46) : rr(-20, LX + 20), z = s === 2 ? rr(LZ + 8, LZ + 44) : rr(-2, LZ + 20); for (let j = 0; j < 1 + rand() * 4; j++) container(x, z, 6, 2.4, j * 2.6, 2.6, Math.floor(rand() * 4), true); }
     for (const [x, z] of [[14, 2.4], [70, 2.4], [2.4, 32], [81.6, 32], [30, 61.6], [56, 61.6]]) { add('metal', new THREE.CylinderGeometry(.1, .14, 11, 8), x, 5.5, z, '#8a9290'); add('metal', box(1.6, .3, .5, 1), x, 11, z, '#e8e4d6'); }
   }
-  if (kind === 'fort') for (let k = 0; k < 34; k++) { const a = k / 34 * 6.283 + rr(-.06, .06), r = rr(86, 190), w = rr(12, 26), h = rr(18, 52), x = LX / 2 + Math.cos(a) * r, z = LZ / 2 + Math.sin(a) * r; for (let j = 0; j < 2; j++) put('=namaqualand_boulder_03-0', x + among(-8, 8), -2, z + among(-8, 8), among(0, 6), [w * among(.9, 1.3), h / 1.45 * (j ? .45 : .7), w * among(.7, 1)], ['#c99a80', '#d3a78c'][j]); }
+  if (kind === 'fort') for (let k = 0; k < 34; k++) { const a = k / 34 * 6.283 + rr(-.06, .06), r = rr(86, 190), w = rr(12, 26), h = rr(18, 52), x = LX / 2 + Math.cos(a) * r, z = LZ / 2 + Math.sin(a) * r; for (let j = 0; j < 2; j++) put('=namaqualand_boulder_03-0', x + among(-8, 8), -2, z + among(-8, 8), among(0, 6), [w * among(.9, 1.3), h / 1.45 * (j ? .45 : .7), w * among(.7, 1)], ['#c0aa9a', '#cbb6a6'][j]); }
   if (kind !== 'port') for (let k = 0; k < 26; k++) { const a = k / 26 * 6.283, r = rr(230, 290); add('sand', new THREE.SphereGeometry(rr(34, 60), 14, 8), LX / 2 + Math.cos(a) * r, -14, LZ / 2 + Math.sin(a) * r, kind === 'fort' ? '#bc8a70' : '#d8b888', 0, 0, 0, [1.6, rr(.5, .85), 1]); }
 
   // Site letters painted on the floor

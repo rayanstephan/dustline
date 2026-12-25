@@ -26,6 +26,8 @@ const guard = g => { trigger(g); const m = dress(new THREE.Mesh(new THREE.TorusG
 // Red dot sight: a clamp, a hooded window and a turret
 const dot = (g, z, y) => { cube(g, BLACK, .034, .012, .06, 0, y, z); for (const x of [-.021, .021]) side(g, BLACK, [[z + .02, y], [z + .012, y + .054], [z - .026, y + .054], [z - .034, y]], .006, x, .002); cube(g, BLACK, .046, .006, .042, 0, y + .054, z - .007); pin(g, STEEL, .007, .056, y + .012, z - .005); const l = new THREE.Mesh(new THREE.PlaneGeometry(.038, .046), LENS); l.position.set(0, y + .029, z - .02); g.add(l); const d = new THREE.Mesh(new THREE.CircleGeometry(.0013, 10), RED); d.position.set(0, y + .028, z); g.add(d); };
 const LENS = new THREE.MeshStandardMaterial({ color: 0x6fa0b8, roughness: .05, metalness: .4, transparent: true, opacity: .1, depthWrite: false });
+// A tube sight is part of the model; this adds only its glass and the red dot.
+const glow = (g, z, y) => { const l = new THREE.Mesh(new THREE.CircleGeometry(.0156, 20), LENS); l.position.set(0, y, z - .024); g.add(l); const d = new THREE.Mesh(new THREE.CircleGeometry(.0009, 10), RED); d.position.set(0, y, z - .02); g.add(d); };
 
 // Merge a model's parts into one mesh per material, so a match with many players stays cheap to draw
 function bake(g, keep, gold) {
@@ -38,7 +40,7 @@ const GOLD = part(0xffc648, .36, 1), stock = {};
 let scan = null;
 // The long guns are modelled with their wear, markings and rounded edges baked into pictures. The built ones below stand in for them too.
 const real = {}, REAL = {
-  rifle: { muzzle: -.57, fore: [0, .029, -.27], sight: .121 }, smg: { muzzle: -.43, fore: [0, .024, -.25], sight: .134 },
+  rifle: { muzzle: -.57, aim: -.095, fore: [0, .029, -.27], sight: .121 }, smg: { muzzle: -.43, aim: -.13, fore: [0, .024, -.25], sight: .134 },
   shotgun: { muzzle: -.692, aim: -.27, grip: [.004, -.018, .05], fore: [0, .005, -.31], sight: .096 }, sniper: { muzzle: -.81, grip: [0, -.022, .03], fore: [0, .02, -.3], sight: .105 },
 };
 async function loadReal(sharp) {
@@ -46,8 +48,9 @@ async function loadReal(sharp) {
     const flat = (name, srgb) => new THREE.TextureLoader().loadAsync(`surfaces/${name}.webp`).then(t => { t.flipY = false; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; });
     const ids = Object.keys(REAL), [model, ...pics] = await Promise.all([new GLTFLoader().loadAsync('guns.glb'), ...ids.map(id => Promise.all([flat(`${id}-${sharp ? 2048 : 1024}`, true), flat(id + '-n'), flat(id + '-r')]))]);
     ids.forEach((id, i) => {
-      const [map, normalMap, orm] = pics[i], look = { normalMap, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1 }, mat = lit(new THREE.MeshStandardMaterial({ map, ...look })); mat.userData.gold = lit(new THREE.MeshStandardMaterial({ ...look, metalnessMap: null, color: 0xe8a93a, roughness: .75 }));
-      real[id] = ['', '-mag'].map(part => { const m = model.scene.getObjectByName(id + part); if (m) m.material = mat; return m; }); delete stock[id + false]; delete stock[id + true];
+      const [map, normalMap, orm] = pics[i], look = { normalMap, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1 }, mat = lit(new THREE.MeshStandardMaterial({ map, color: 0xffecd6, envMapIntensity: .8, ...look })); mat.userData.gold = lit(new THREE.MeshStandardMaterial({ ...look, metalnessMap: null, color: 0xe8a93a, roughness: .75 }));
+      const parts = kind => ['', '-mag'].map(part => { const m = model.scene.getObjectByName(id + kind + part); if (m) m.material = mat; return m; });
+      real[id] = parts('-low'); real[id + 'fine'] = parts(''); if (!real[id][0]) real[id] = real[id + 'fine']; for (const k of Object.keys(stock)) if (k.startsWith(id)) delete stock[k];
     });
   } catch (e) { console.warn('Gun models did not load', e); }
 }
@@ -55,16 +58,17 @@ export const loadGuns = sharp => Promise.all([loadPistol(), loadReal(sharp)]);
 async function loadPistol() {
   try {
     const [m, map, normalMap, arm] = await Promise.all([new GLTFLoader().loadAsync('pistol.glb'), ...[['pistol', 1], ['pistol-n'], ['pistol-r']].map(([n, srgb]) => new THREE.TextureLoader().loadAsync(`surfaces/${n}.webp`).then(t => { t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; }))]);
-    const mat = lit(new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: arm, metalnessMap: arm, metalness: 1, color: 0xb8b8b8 })); m.scene.traverse(o => { if (o.isMesh) o.material = mat; }); m.scene.rotation.y = Math.PI / 2; m.scene.position.set(0, -.01, .02); m.scene.updateMatrixWorld(true);
-    scan = m.scene; delete stock.pistolfalse; delete stock.pistoltrue;
+    const mat = lit(new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: arm, metalnessMap: arm, metalness: 1, color: 0x98928a })); m.scene.traverse(o => { if (o.isMesh) o.material = mat; }); m.scene.rotation.y = Math.PI / 2; m.scene.position.set(0, -.01, .02); m.scene.updateMatrixWorld(true);
+    scan = m.scene; for (const k of Object.keys(stock)) if (k.startsWith('pistol')) delete stock[k];
   } catch (e) { console.warn('Pistol scan did not load', e); }
 }
-export function makeGun(id, gold = false) { const p = stock[id + gold] ||= bake(...(q => [q, q.userData.mag])(modelGun(id)), gold), kept = p.userData; p.userData = {}; const c = p.clone(); p.userData = kept;   // cloning would otherwise write the whole magazine mesh out as text
+// fine: the fully detailed one, for the player's own hands in first person
+export function makeGun(id, gold = false, fine = false) { const p = stock[id + gold + fine] ||= bake(...(q => [q, q.userData.mag])(modelGun(id, fine)), gold), kept = p.userData; p.userData = {}; const c = p.clone(); p.userData = kept;   // cloning would otherwise write the whole magazine mesh out as text
   c.userData = { ...kept, mag: c.getObjectByName('mag') || null }; return c; }
-function modelGun(id) {
+function modelGun(id, fine) {
   const g = new THREE.Group(), info = { muzzle: -.5, fore: [0, .02, -.3], sight: .1, mag: null, hold: [.115, -.15, -.42] };
   if (real[id]) {
-    const [body, mag] = real[id]; g.add(body.clone()); if (mag) g.add(info.mag = mag.clone()); if (id === 'rifle') dot(g, -.085, .093); if (id === 'smg') dot(g, -.12, .106);
+    const [body, mag] = real[id + (fine ? 'fine' : '')]; g.add(body.clone()); if (mag) g.add(info.mag = mag.clone()); if (id === 'rifle') glow(g, -.085, .1215); if (id === 'smg') glow(g, -.12, .1345);
     g.userData = Object.assign(info, { hold: [.1, -.148, -.27], aim: -.17 }, REAL[id]); return g;
   }
   if (id === 'rifle') {
