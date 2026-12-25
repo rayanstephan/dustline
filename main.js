@@ -143,11 +143,12 @@ addEventListener('wheel', e => { if (state === 'play') cycle(Math.sign(e.deltaY)
 // Laid out like a game controller: the left thumb moves, the right thumb has a clear space with a look stick, and the
 // buttons sit around that space. With `opt.pad` off, the right side is swipe-only. Fire buttons also turn while held.
 const looker = { id: null, cx: 0, cy: 0, x: 0, y: 0, full: 0 }, SPAN = 54; let onFoe = 0, sight = 0, footY = 0, kickUp = 0, kickSide = 0;
-const dropLook = () => { looker.id = null; looker.x = looker.y = looker.sx = looker.sy = looker.full = 0; const el = $('look'); el.className = ''; el.style.transform = el.firstElementChild.style.transform = ''; };
-// Holding the look stick to one side keeps turning, faster the further it is pushed; near an enemy it slows down
+const dropLook = () => { looker.id = null; looker.x = looker.y = looker.sx = looker.sy = looker.full = looker.way = 0; queue[0] *= .3; queue[1] *= .3; const el = $('look'); el.className = ''; el.style.transform = el.firstElementChild.style.transform = ''; };
+// Holding the look stick to one side keeps turning, faster the further it is pushed; near an enemy it slows down.
+// The turn starts gently and builds up while the stick is held, so a short push is a small, exact turn and a long one is fast
 function lookStick(dt) {
-  const q = Math.min(1, dt * 28); looker.sx = (looker.sx || 0) + (looker.x - (looker.sx || 0)) * q; looker.sy = (looker.sy || 0) + (looker.y - (looker.sy || 0)) * q; const lx = looker.sx, ly = looker.sy, l = Math.hypot(lx, ly); if (l < .2) { looker.full = 0; return; } const s = Math.min(1, (l - .2) / .75) ** 1.5; looker.full = l > .9 ? Math.min(1, looker.full + dt * 2) : 0;
-  const k = s * (1 + looker.full * .5) * (onFoe ? .5 : 1) * (input.ads ? opt.aimSens : 1) * fov / 74 * dt; const down = opt.flip ? -ly : ly; yaw -= lx / l * k * 3 * opt.sens; pitch = Math.max(-1.4, Math.min(1.4, pitch - down / l * k * 1.7 * opt.sensY)); look[0] += lx / l * k * 2 * opt.sens; look[1] += down / l * k * opt.sensY; swiped = performance.now();
+  const q = Math.min(1, dt * 28); looker.sx = (looker.sx || 0) + (looker.x - (looker.sx || 0)) * q; looker.sy = (looker.sy || 0) + (looker.y - (looker.sy || 0)) * q; const lx = looker.sx, ly = looker.sy, l = Math.hypot(lx, ly); if (l < .2 || lx * (looker.way || 0) < 0) { looker.full = 0; looker.way = lx; if (l < .2) return; } looker.way = lx; const s = Math.min(1, (l - .2) / .75) ** 1.8; looker.full = Math.min(1, looker.full + dt * 1.6);
+  const k = s * (.22 + .93 * looker.full * looker.full * (3 - 2 * looker.full)) * (onFoe ? .5 : 1) * (input.ads ? opt.aimSens : 1) * fov / 74 * dt; const down = opt.flip ? -ly : ly; yaw -= lx / l * k * 3 * opt.sens; pitch = Math.max(-1.4, Math.min(1.4, pitch - down / l * k * 1.7 * opt.sensY)); look[0] += lx / l * k * 2 * opt.sens; look[1] += down / l * k * opt.sensY; swiped = performance.now();
 }
 const stick = { id: null, x: 0, y: 0, cx: 0, cy: 0, lock: false }, tch = { fireL: false, fireR: false, use: false, jump: false, aim: false, duck: false }, drags = new Map(), REACH = 52;
 const dropStick = () => { stick.id = null; stick.x = stick.y = 0; stick.lock = false; $('stick').style.transform = $('stick').firstElementChild.style.transform = ''; $('stick').className = ''; $('runLock').hidden = true; };
@@ -201,7 +202,7 @@ if (TOUCH) {
     const far = Math.hypot(looker.x, looker.y), dx = e.clientX - looker.px, dy = e.clientY - looker.py; looker.px = e.clientX; looker.py = e.clientY;
     let x = e.clientX - looker.cx, y = e.clientY - looker.cy; const l = Math.hypot(x, y) || 1, over = Math.max(0, 1 - SPAN * 1.35 / l); looker.cx += x * over; looker.cy += y * over; x -= x * over; y -= y * over;   // the stick follows a thumb that slides away
     const m = Math.max(SPAN, Math.hypot(x, y)); looker.x = x / m; looker.y = y / m;
-    if ((Math.hypot(looker.x, looker.y) > far || l > SPAN) && dx * x + dy * y > 0) turn(dx, dy * .6, .0085);   // pushing outwards also moves the view directly, so small aim changes are exact
+    if ((Math.hypot(looker.x, looker.y) > far || l > SPAN) && dx * x + dy * y > 0) turn(dx, dy * .6, .0072);   // pushing outwards also moves the view directly, so small aim changes are exact
     $('look').firstElementChild.style.transform = `translate(${looker.x * SPAN}px,${looker.y * SPAN}px)`; swiped = performance.now();
   };
   const grab = e => drags.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, v: -1 });
@@ -231,18 +232,19 @@ const lean = [0, 0]; let boom = 9, rush = 0; const trail = { at: null, v: null }
 // Aim lock. An enemy near the crosshair is picked up, the view glides onto them and then moves along with them.
 // It only works while the player is doing something, and pushing the look stick away from the enemy lets go at once.
 const LOCK = { off: null, light: { cone: .11, keep: .16, pull: 4, follow: .5, bend: .4 }, strong: { cone: .21, keep: .32, pull: 9, follow: .95, bend: 1 } };
-const held1 = { e: null, yaw: 0, pitch: 0, grip: 0, vy: 0, vp: 0, lost: 0, near: 9 };
+const held1 = { e: null, yaw: 0, pitch: 0, grip: 0, vy: 0, vp: 0, lost: 0, near: 9, rest: 0 };
 const round = a => Math.atan2(Math.sin(a), Math.cos(a));
 function aimLock(dt) {
-  const L = LOCK[opt.lock], q = held1, from = third ? cam.position : { x: me.x, y: me.y + eyeHeight(me), z: me.z }, zoom = Math.max(.35, fov / 74); onFoe = 0; q.near = 9; if (!L || !me.alive) { q.e = null; return; }
+  const L = LOCK[opt.lock], q = held1, from = third ? cam.position : { x: me.x, y: me.y + eyeHeight(me), z: me.z }, zoom = Math.max(.35, fov / 74); onFoe = 0; q.near = 9; if (Math.hypot(looker.sx || 0, looker.sy || 0) < .25) q.rest = Math.max(0, q.rest - dt); if (!L || !me.alive || q.rest > 0) { q.e = null; return; }
   const gun = GUNS[me.guns[me.slot].id], reach = gun.reach ? 5 : 55, at = e => { const dx = e.x - from.x, dz = e.z - from.z, d = Math.hypot(dx, dz), y = Math.atan2(-dx, -dz), p = Math.atan2(e.y + eyeHeight(e) - .38 - from.y, d); return { d, y, p, off: Math.hypot(round(y - yaw), p - pitch) }; }, seen = e => M.canSee(me.x, me.y + eyeHeight(me), me.z, e.x, e.y + eyeHeight(e) - .3, e.z);
   if (q.e && (!q.e.alive || !sim.foe(me, q.e))) q.e = null;
   if (q.e) { const t = at(q.e); q.lost = seen(q.e) ? 0 : q.lost + dt; if (t.off > L.keep * zoom + .3 / t.d || t.d > reach + 5 || q.lost > .25) q.e = null; }
   if (!q.e) { let best = 9; for (const e of sim.ents) if (e.alive && sim.foe(me, e)) { const t = at(e); if (t.d < reach && t.off < L.cone * zoom + .3 / t.d && t.off < best && seen(e)) { best = t.off; q.e = e; } } if (!q.e) return; const t = at(q.e); Object.assign(q, { yaw: t.y, pitch: t.p, grip: 0, vy: 0, vp: 0, lost: 0 }); }
-  const t = at(q.e), a = round(t.y - yaw), b = t.p - pitch, busy = looker.id !== null || stick.id !== null || stick.lock || drags.size || input.fire || input.ads || input.mx || input.mz || performance.now() - swiped < 700, push = Math.hypot(looker.sx || 0, looker.sy || 0), away = push > .35 && -looker.sx * a - (opt.flip ? -looker.sy : looker.sy) * b < 0 && t.off > .03;
-  q.grip += ((busy && !away && !q.lost ? 1 : 0) - q.grip) * Math.min(1, dt * (away ? 25 : 9)); q.near = t.off; onFoe = away ? 0 : 1;
-  const ease = Math.min(1, dt * 18), ia = dt > 0 ? 1 / dt : 0; q.vy += (Math.max(-3, Math.min(3, round(t.y - q.yaw) * ia)) - q.vy) * ease; q.vp += (Math.max(-2, Math.min(2, (t.p - q.pitch) * ia)) - q.vp) * ease; q.yaw = t.y; q.pitch = t.p;
-  const pull = 1 - Math.exp(-L.pull * q.grip * dt), k = L.follow * q.grip * dt; yaw += a * pull + q.vy * k; pitch = Math.max(-1.4, Math.min(1.4, pitch + b * pull + q.vp * k));
+  const t = at(q.e), a = round(t.y - yaw), b = t.p - pitch, busy = looker.id !== null || stick.id !== null || stick.lock || drags.size || input.fire || input.ads || input.mx || input.mz || performance.now() - swiped < 700, push = Math.hypot(looker.sx || 0, looker.sy || 0), steering = looker.id !== null || drags.size || input.fire || input.ads || performance.now() - swiped < 250, away = push > .25 && -looker.sx * a - (opt.flip ? -looker.sy : looker.sy) * b < 0 && t.off > .03;
+  if (away) { q.e = null; q.rest = .5; return; }   // the player is turning away: leave the view alone for a moment
+  q.grip += ((busy && !q.lost && (steering || t.off < .09) ? 1 : 0) - q.grip) * Math.min(1, dt * 9); q.near = t.off; onFoe = 1;
+  const ease = Math.min(1, dt * 18), ia = dt > 0 ? 1 / dt : 0; q.vy += (Math.max(-1.6, Math.min(1.6, round(t.y - q.yaw) * ia)) - q.vy) * ease; q.vp += (Math.max(-2, Math.min(2, (t.p - q.pitch) * ia)) - q.vp) * ease; q.yaw = t.y; q.pitch = t.p;
+  const pull = 1 - Math.exp(-L.pull * q.grip * dt), k = L.follow * q.grip * dt, most = 1.3 * dt, cap = v => Math.max(-most, Math.min(most, v)); yaw += cap(a * pull) + q.vy * k; pitch = Math.max(-1.4, Math.min(1.4, pitch + cap(b * pull) + q.vp * k));   // never faster than a calm turn, so the view is not snatched away
 }
 // Shots that are nearly on a locked enemy go to the enemy, so the aim does not have to be exact
 function bendShot() {
